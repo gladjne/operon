@@ -1,0 +1,9 @@
+# Sauvegardes personnelles, calendriers et documents privés (ne jamais publier)
+operon-sauvegarde*.json
+*.ics
+*.pdf
+
+# Fichiers système et éditeurs
+.DS_Store
+Thumbs.db
+.vscode/
