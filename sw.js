@@ -1,5 +1,5 @@
 'use strict';
-const CACHE = 'operon-pwa-v2';
+const CACHE = 'operon-pwa-v3';
 const ASSETS = [
   './',
   './index.html',

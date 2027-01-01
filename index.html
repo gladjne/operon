@@ -1105,6 +1105,23 @@ dialog .actions { justify-content: flex-end; margin-top: var(--e5); }
 .champ textarea.re-code { font-size: 16px; font-family: ui-monospace, Consolas, monospace; line-height: 1.4; field-sizing: fixed; min-height: 110px; max-height: 260px; }
 .champ input[type="file"] { padding: 7px; }
 .champ input[type="file"]::file-selector-button { min-height: 32px; margin-right: 12px; padding: 4px 14px; border: 0; border-radius: var(--r-rond); background: var(--creux); color: var(--encre); font: inherit; font-size: var(--t-petit); font-weight: 600; cursor: pointer; }
+
+/* ---- v3 : Décisions Oui/Non, Sans objet, Anti-doublons & Légende carte ---- */
+.sans-objet { opacity: .64; }
+.sans-objet > label span, .sans-objet .nom { text-decoration: line-through; text-decoration-color: var(--trait-champ); }
+.ech-decision { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--e2) var(--e3); width: 100%; }
+.ech-titre { font-weight: 560; flex: 1 1 200px; }
+.decision-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e3); }
+.segments.petit button { min-height: 36px; padding: 4px 12px; font-size: var(--t-petit); }
+.pf-decisions { display: grid; gap: var(--e3); }
+.pf-dec-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--e3); padding: 12px 14px; border-radius: var(--r); background: var(--surface-2); border: 1px solid var(--trait); }
+.pf-dec-item > div:first-child { flex: 1 1 220px; display: grid; gap: 3px; }
+.etiquette.neutre { background: var(--creux); color: var(--encre); border: 1px solid var(--trait); }
+.bu-depenses li { display: flex; align-items: center; gap: var(--e2); }
+.bu-depenses li > .bu-dep { flex: 1 1 auto; min-width: 0; }
+.bu-dep-toggle { flex: none; padding: 6px 8px; }
+.carte-legende { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: var(--e4); padding-top: var(--e3); border-top: 1px solid var(--trait); font-size: var(--t-petit); }
+
 </style>
 </head>
 <body>
@@ -1308,17 +1325,21 @@ Op.calc = {
   projet: n => (Op.donnees.projets || []).find(p => p.n === +n),
   section: id => (Op.donnees.sections || []).find(s => s.id === id),
   echeancesDe: n => (Op.donnees.echeances || []).filter(e => e.projet === +n),
-  fait: e => !!Op.etat.get('echeances', e.id),
+  etatItem(ns, id) { const v = Op.etat.get(ns, id); return v === 'na' || v === 'oui' || v === 'non' ? v : v ? 'fait' : null; },
+  estNA(ns, id) { return Op.calc.etatItem(ns, id) === 'na'; },
+  resolu(e) { return Op.calc.etatItem('echeances', e.id) !== null; },
+  fait(e) { const s = Op.calc.etatItem('echeances', e.id); return s === 'fait' || s === 'oui' || s === 'non'; },
   projetFait: n => !!Op.etat.get('projets', 'p' + n),
-  // En retard : date ferme, passée, non cochée. Jamais pour une échéance vague, facultative ou un événement (une plage).
-  // Dans une série (point budget, débit…), seule la dernière occurrence passée compte : on ne traîne pas onze retards.
+  // En retard : date ferme, passée, non résolue (ni faite, ni décidée Oui/Non, ni Sans objet).
   enRetard(e) {
     const j = Op.aujourdhui();
-    if (!e.ferme || !e.fin || e.fin >= j || e.facultatif || e.type === 'evenement' || Op.calc.fait(e) || Op.calc.projetFait(e.projet)) return false;
+    if (!e.ferme || !e.fin || e.fin >= j || e.facultatif || e.type === 'evenement' || Op.calc.resolu(e) || Op.calc.projetFait(e.projet)) return false;
     return !e.serie || !Op.donnees.echeances?.some(x => x.serie === e.serie && x.ferme && x.fin > e.fin && x.fin < j);
   },
-  avancement(n) { // part des échéances cochées ; 1 si le projet est coché
-    if (Op.calc.projetFait(n)) return 1; const l = Op.calc.echeancesDe(n).filter(e => !e.facultatif); return l.length ? l.filter(Op.calc.fait).length / l.length : 0;
+  avancement(n) { // part des échéances résolues (hors facultatives et Sans objet) ; 1 si le projet est coché
+    if (Op.calc.projetFait(n)) return 1;
+    const l = Op.calc.echeancesDe(n).filter(e => !e.facultatif && !Op.calc.estNA('echeances', e.id));
+    return l.length ? l.filter(Op.calc.fait).length / l.length : 0;
   },
   progression(rang) { const l = (Op.donnees.projets || []).filter(p => !rang || p.rang === rang), f = l.filter(p => Op.calc.projetFait(p.n)).length; return { fait: f, total: l.length, part: l.length ? f / l.length : 0 }; }
 };
@@ -1328,6 +1349,10 @@ Op.demarrer = () => {
   Op.cadre?.monter?.(document.getElementById('entete'), document.getElementById('nav'));
   window.addEventListener('hashchange', router);
   window.addEventListener('storage', ev => { if (ev.key === CLE) try { annoncer(relireLocal()); } catch {} });
+  let dernierJour = Op.aujourdhui();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && Op.aujourdhui() !== dernierJour) { dernierJour = Op.aujourdhui(); router(); }
+  });
   document.querySelector('.evitement').onclick = ev => { ev.preventDefault(); document.getElementById('contenu').focus(); };
   router(); brancher(); for (const s of Object.values(Op.services)) try { s.demarrer?.(); } catch (e) { console.error(e); }
   if (Op.etat.illisible) Op.annonce('Les données de ce navigateur étaient illisibles. Elles sont mises de côté, pas effacées.', { ton: 'erreur' });
@@ -1862,7 +1887,7 @@ const lignes = [
   ['e-6-5', 'Suivre une formation présentielle d’été', '2027-07', V, 'Formation présentielle visée en juillet ou en août, après le mois de congé.', { facultatif: true, incertain: 'Éligibilité en master et tarif à confirmer par l’IFB ; juillet ou août.' }],
   // 7. Cyber
   ['e-7-1', 'Écrire la liste des douze actions cyber de l’année', '2027-01-05', L, 'Écrire le 5 janvier, d’un seul coup, la liste des douze actions de l’année, une par mois, avec sa date, dans le fichier de suivi.'],
-  ['e-7-2', 'Décider pour le SOC Level 2 (par défaut, non)', '2027-07', J, 'Décision sur le SOC Level 2 à prendre en juillet, pas avant.'],
+  ['e-7-2', 'Décider pour le SOC Level 2 (par défaut, non)', '2027-07', J, 'Décision sur le SOC Level 2 à prendre en juillet, pas avant.', { choix: { oui: 'Faire SOC L2', non: 'Reporter 2028' } }],
   ['e-7-3', 'Avoir douze lignes dans le fichier de suivi cyber', '2027-12-31', J, 'Douze lignes dans le fichier de suivi au 31 décembre 2027.'],
   // 8. LinkedIn
   ['e-8-1', 'Réécrire « À propos » et l’intitulé LinkedIn en anglais', '2027-01-31', L, '« À propos » et intitulé réécrits avant le 31 janvier.'],
@@ -1889,12 +1914,12 @@ const lignes = [
   ['e-13-2', 'Préparer une page de questions pour l’encadrante', '2027-04-12', L, 'Avant le 12 avril, avoir lu les dix articles sur les intégrons du projet 2 et arriver avec une page de questions écrites pour l’encadrante.'],
   ['e-13-3', 'Stage de M1 à Limoges', ['2027-04-12', '2027-06-04'], V, 'le stage de M1 du 12 avril au 4 juin, à Limoges, prolongeable'],
   ['e-13-4', 'Cadrer le stage : objectifs, rapport, soutenance', ['2027-04-12', '2027-04-16'], L, 'Première semaine : cadrage et question de la gratification.'],
-  ['e-13-5', 'Trancher la prolongation du stage avec l’encadrante', '2027-05-31', L, 'Trancher avant la fin mai la question de la prolongation au-delà du 4 juin.', { incertain: 'Le document donne deux dates pour cette décision : fin mars (fiche 23) et fin mai (fiche 13).' }],
+  ['e-13-5', 'Trancher la prolongation du stage avec l’encadrante', '2027-05-31', L, 'Trancher avant la fin mai la question de la prolongation au-delà du 4 juin.', { incertain: 'Le document donne deux dates pour cette décision : fin mars (fiche 23) et fin mai (fiche 13).', choix: { oui: 'Prolonger', non: 'Fin le 4 juin' } }],
   ['e-13-6', 'Demander la lettre de recommandation à l’encadrante', '2027-05-31', L, 'Fin mai : décision sur la prolongation et demande de lettre.'],
   ['e-13-7', 'Demander ce qui peut être montré publiquement', '2027-06-04', L, 'Avant de quitter le laboratoire, demander explicitement ce qui peut être montré publiquement'],
   ['e-13-8', 'Rapport rendu, soutenance passée, lettre obtenue', '2027-06-04', J, 'Rapport rendu, soutenance passée, lettre de recommandation obtenue avant le 4 juin, et un sujet de portfolio identifié.', { incertain: 'La date de la soutenance reste à demander la première semaine du stage.' }],
   // 14. Hackathon de Lausanne
-  ['e-14-1', 'Récupérer le calendrier des examens de M1', '2027-01-31', L, 'Avant fin janvier, récupérer auprès du secrétariat du master le calendrier définitif des examens de M1, session de rattrapage comprise'],
+  ['e-14-1', 'Vérifier les examens de M1 (compatibilité 8–10 avril)', '2027-01-31', L, 'Avant fin janvier, récupérer auprès du secrétariat du master le calendrier définitif des examens de M1, session de rattrapage comprise', { choix: { oui: 'Compatible', non: 'Conflit examens' } }],
   ['e-14-2', 'S’inscrire au hackathon le jour de l’ouverture', '2027-01', L, 'Les inscriptions ouvrent en janvier 2027 sur la page officielle.', { incertain: 'Le jour d’ouverture en janvier n’est pas précisé.' }],
   ['e-14-3', 'Proposer une idée de projet au hackathon', '2027-02-22', L, '22 février : date limite de soumission d’une idée de projet', OPT],
   ['e-14-4', 'Dernier jour pour s’inscrire au hackathon de Lausanne', '2027-03-08', L, '8 mars : date limite d’inscription étudiante.'],
@@ -1920,13 +1945,13 @@ const lignes = [
   // 17. BioHackathon Europe
   ['e-17-1', 'Rappel : la fenêtre du BioHackathon va s’ouvrir', '2027-06-25', J, 'Mettre un rappel au 25 juin.'],
   ['e-17-2', 'Écrire au BioHackathon et surveiller les inscriptions', '2027-07', L, 'Fin juin à fin juillet : fenêtre d’inscription à surveiller.', { incertain: 'Fenêtre déduite de l’édition 2026.' }],
-  ['e-17-3', 'Décider pour le BioHackathon, réponse écrite en main', '2027-07-31', L, 'Une réponse écrite du comité d’organisation obtenue avant fin juillet'],
+  ['e-17-3', 'Décider pour le BioHackathon, réponse écrite en main', '2027-07-31', L, 'Une réponse écrite du comité d’organisation obtenue avant fin juillet', { choix: { oui: 'En ligne oui', non: 'Reporté 2028' } }],
   ['e-17-4', 'Lire le programme du BioHackathon et choisir un projet', '2027-09', L, 'En septembre 2027, quand le programme sort, lire les descriptions de projets et en choisir un.', { facultatif: true, incertain: 'Seulement si le format en ligne est reconduit.' }],
   ['e-17-5', 'Confirmer l’inscription en ligne et les dates', '2027-09', L, 'si le format en ligne existe, une inscription confirmée en septembre.', { facultatif: true, incertain: 'Seulement si le format en ligne est reconduit.' }],
   ['e-17-6', 'BioHackathon Europe, en ligne', ['2027-11-08', '2027-11-12'], V, '8 au 12 novembre : événement.', { ferme: false, facultatif: true, incertain: 'Dates provisoires, à reconfirmer en septembre ; format en ligne non confirmé pour 2027.' }],
   // 18. Candidatures à l'étranger
   ['e-18-1', 'Lister quinze à vingt laboratoires étrangers', '2027-06', L, 'En juin-juillet 2027, constituer une liste de quinze à vingt laboratoires'],
-  ['e-18-2', 'Vérifier le test d’anglais exigé, programme par programme', '2027-07', L, 'Vérifier le test d’anglais exigé, programme par programme, dès juillet.'],
+  ['e-18-2', 'Vérifier si IELTS / TOEFL est exigé (programme par programme)', '2027-07', L, 'Vérifier le test d’anglais exigé, programme par programme, dès juillet.', { choix: { oui: 'Exigé', non: 'Non exigé' } }],
   ['e-18-3', 'Passer l’IELTS ou le TOEFL si un programme l’exige', '2027-09', L, 'programme l’exige : c’est le dernier moment avant les dépôts d’octobre.', OPT],
   ['e-18-4', 'Demander au moins deux lettres de recommandation', '2027-09', L, 'Demander les lettres de recommandation en septembre, pas en novembre.'],
   ['e-18-5', 'Rédiger les dossiers de candidature', '2027-10', L, 'Octobre-novembre : rédaction des dossiers.'],
@@ -1955,11 +1980,11 @@ const lignes = [
   ['e-22-1', 'Créer le tableur de budget, une feuille par mois', '2027-01', L, 'Créer en janvier un tableur à une feuille par mois : entrées, sorties, montant mis de côté.'],
   ['e-22-2', 'Noter chaque dépense de janvier, sans rien changer', ['2027-01-01', '2027-01-31'], L, 'Pendant tout le mois de janvier, noter chaque dépense sans rien changer'],
   ['e-22-3', 'Passer les simulateurs du CROUS et de la CAF', '2027-01-10', L, 'Le 10 janvier, passer le simulateur de bourse du CROUS et celui des aides au logement de la CAF'],
-  ['e-22-4', 'Vérifier si le mois de congé est rémunéré', '2027-01', L, 'si l’employeur ne le rémunère pas : vérifier ce point dès janvier'],
+  ['e-22-4', 'Vérifier si le mois de congé est rémunéré', '2027-01', L, 'si l’employeur ne le rémunère pas : vérifier ce point dès janvier', { choix: { oui: 'Rémunéré', non: 'Non rémunéré' } }],
   ['e-22-5', 'Lancer le virement automatique vers le livret', '2027-02', L, 'Février : premier virement automatique.'],
   ['e-22-6', 'Bilan de l’épargne : au moins 2 000 €', '2027-12-31', J, 'Au moins 2 000 € épargnés au 31 décembre 2027'],
   // 23. Été
-  ['e-23-1', 'Décider si le stage de M1 sera prolongé', '2027-03-31', L, 'Décider avant fin mars si le stage de M1 sera prolongé au-delà du 4 juin.', { incertain: 'Le document donne deux dates pour cette décision : fin mars (fiche 23) et fin mai (fiche 13).' }],
+  ['e-23-1', 'Décider si le stage de M1 sera prolongé', '2027-03-31', L, 'Décider avant fin mars si le stage de M1 sera prolongé au-delà du 4 juin.', { incertain: 'Le document donne deux dates pour cette décision : fin mars (fiche 23) et fin mai (fiche 13).', choix: { oui: 'Prolonger', non: 'Fin le 4 juin' } }],
   ['e-23-2', 'Demander par écrit plus d’heures pour juillet et août', '2027-04-30', L, 'Avant le 30 avril : demande écrite à l’employeur sur les heures de juillet et août.'],
   ['e-23-3', 'Chercher un complément si les heures sont refusées', '2027-05', L, 'chercher un complément dès le mois de mai plutôt que d’attendre', OPT],
   ['e-23-4', 'Avoir la réponse écrite de l’employeur', '2027-05-31', L, 'Avant fin mai : réponse obtenue.'],
@@ -2037,9 +2062,9 @@ Op.donnees.budget = {
   depenses: [
     { id: 'permis', titre: 'Permis B', bas: 1800, haut: 2250, projet: 21 },
     { id: 'candidatures', titre: 'Candidatures à l’étranger (six dossiers, 60 à 120 € pièce)', bas: 360, haut: 720, projet: 18 },
-    { id: 'ielts-toefl', titre: 'IELTS ou TOEFL, si un programme l’exige', bas: 250, haut: 300, projet: 18 },
-    { id: 'jobim', titre: 'JOBIM (inscription, adhésion, train, trois nuits)', bas: 350, haut: 450, projet: 15 },
-    { id: 'lausanne', titre: 'Hackathon de Lausanne (train et deux nuits)', bas: 150, haut: 250, projet: 14 },
+    { id: 'ielts-toefl', titre: 'IELTS ou TOEFL, si un programme l’exige', bas: 250, haut: 300, projet: 18, conditionnel: true },
+    { id: 'jobim', titre: 'JOBIM (inscription, adhésion, train, trois nuits)', bas: 350, haut: 450, projet: 15, conditionnel: true },
+    { id: 'lausanne', titre: 'Hackathon de Lausanne (train et deux nuits)', bas: 150, haut: 250, projet: 14, conditionnel: true },
     { id: 'sorties', titre: 'Sorties scientifiques (deux week-ends hors de Limoges)', bas: 120, haut: 200, projet: 16 },
     { id: 'duolingo', titre: 'Duolingo English Test (70 USD)', bas: 65, haut: 65, projet: 1 }
   ].map(d => ({ ...d, titre: fr(d.titre) }))
@@ -2049,7 +2074,8 @@ Op.donnees.budget = {
 Op.calc.budget = (etat = {}) => {
   const b = Op.donnees.budget, c = {};
   for (const [k, def] of Object.entries(b.defauts)) { const v = etat?.[k], n = v === '' || v == null ? NaN : Number(v); c[k] = Number.isFinite(n) ? n : def; }
-  const somme = k => b.depenses.reduce((t, d) => t + d[k], 0);
+  const actives = b.depenses.filter(d => !(d.conditionnel && etat?.['sans_' + d.id]));
+  const somme = k => actives.reduce((t, d) => t + d[k], 0);
   const totalBas = somme('bas'), totalHaut = somme('haut'), epargneAn = c.epargne * b.versements;
   const ressources = epargneAn + c.pret + c.heures;
   return { resteAVivre: c.revenu + c.caf - c.loyer - c.elec - c.epargne, epargneAn, totalBas, totalHaut, ressources, soldeBas: ressources - totalBas, soldeHaut: ressources - totalHaut };
@@ -2146,6 +2172,13 @@ Op.donnees.corrections = textes([
   ['L’adhésion à JeBiF reste à éclaircir', 'aucune page publique ne décrit la procédure d’adhésion à JeBiF, et sa gratuité n’a pas pu être vérifiée.'],
   ['JOBIM 2027 n’est pas annoncé', 'JOBIM 2027 n’est pas encore annoncé : ni dates, ni ville.']
 ]).map(c => ({ ...c, texte: c.texte[0].toUpperCase() + c.texte.slice(1) }));
+Op.donnees.decisions = [
+  { id: 'dec-stage-gratifie', projet: 13, titre: 'Gratification du stage de M1', aide: 'Stage de ~7,5 semaines (sous le seuil légal de 2 mois / 44 jours). Indique la réponse réelle du secrétariat.', choix: { oui: 'Gratifié', non: 'Non gratifié' } },
+  { id: 'dec-mobilite-lausanne', projet: 13, titre: 'Aide à la mobilité courte (Lausanne)', aide: 'Demande au secrétariat pour co-financer le déplacement au Hackathon EPFL.', choix: { oui: 'Accordée', non: 'Non accordée' } },
+  { id: 'dec-stage-public', projet: 13, titre: 'Publication des résultats du stage', aide: 'Conditionne la mise en ligne sur le portfolio (projet 10) et dans les posts LinkedIn (projet 9).', choix: { oui: 'Autorisée', non: 'Confidentiel' } }
+];
+Op.donnees.dispositionsConditionnelles = ['d-1-6', 'd-12-3', 'd-16-2', 'd-17-3', 'd-17-4', 'd-17-5', 'd-18-3', 'd-19-5', 'd-21-5', 'd-23-3'];
+Op.donnees.indicateursConditionnels = ['i-14-1', 'i-14-2', 'i-17-2'];
 Op.donnees.nonVerifie = textes([
   ['JOBIM 2027', 'Les dates et la ville de JOBIM 2027 ne sont pas annoncées.'],
   ['Adhésion à JeBiF', 'La procédure d’adhésion à JeBiF et son éventuelle cotisation ne figurent sur aucune page publique.'],
@@ -2652,19 +2685,117 @@ Op.services.pwa = {
   }
 };
 
-/* ---------- Service de cohérence bidirectionnelle (Habitudes ↔ Échéances ↔ Débit ↔ Budget) ---------- */
+/* ---------- Service de cohérence bidirectionnelle (Habitudes ↔ Échéances ↔ Indicateurs ↔ Décisions ↔ Budget) ---------- */
+const PAIRES_ECH_IND = [
+  ['e-1-4', 'i-1-2'], ['e-10-1', 'i-10-1'], ['e-14-4', 'i-14-1'], ['e-14-8', 'i-14-2'],
+  ['e-17-3', 'i-17-1'], ['e-19-6', 'i-19-2'], ['e-21-3', 'i-21-1'], ['e-21-6', 'i-21-2'], ['e-23-5', 'i-23-1']
+];
 Op.services.coherence = {
+  appliquerDecision(ns, cle, val) {
+    const avant = Op.etat.get(ns, cle), suiv = val === avant ? null : val;
+    const retours = [[ns, cle, avant]];
+    const poser = (n, k, v) => { retours.push([n, k, Op.etat.get(n, k)]); if (v === null || v === undefined) Op.etat.suppr(n, k); else Op.etat.set(n, k, v); };
+    poser(ns, cle, suiv);
+    let msg = suiv ? 'Décision enregistrée' : 'Décision effacée';
+
+    // Cascades métier propres et réversibles
+    if (cle === 'dec-stage-gratifie') {
+      msg = suiv === 'non' ? 'Stage de M1 marqué comme non gratifié' : suiv === 'oui' ? 'Stage de M1 marqué comme gratifié' : 'Statut de gratification réinitialisé';
+      if (suiv && Op.etat.get('reglages', 'dec-mobilite-lausanne')) poser('echeances', 'e-13-1', true);
+    } else if (cle === 'dec-mobilite-lausanne') {
+      msg = suiv === 'oui' ? 'Aide à la mobilité marquée comme accordée' : suiv === 'non' ? 'Aide à la mobilité marquée comme non accordée' : 'Statut d’aide à la mobilité réinitialisé';
+      if (suiv && Op.etat.get('reglages', 'dec-stage-gratifie')) poser('echeances', 'e-13-1', true);
+    } else if (cle === 'e-13-5' || cle === 'e-23-1') {
+      const autre = cle === 'e-13-5' ? 'e-23-1' : 'e-13-5';
+      poser('echeances', autre, suiv);
+      poser('reglages', 'tranche_prolongation', suiv ? true : null);
+      msg = suiv === 'non' ? 'Prolongation écartée : fin du stage le 4 juin' : suiv === 'oui' ? 'Prolongation du stage retenue' : 'Décision de prolongation effacée';
+    } else if (cle === 'e-14-1') {
+      const ciblesE = ['e-14-2', 'e-14-3', 'e-14-4', 'e-14-5', 'e-14-6', 'e-14-7', 'e-14-8'];
+      const ciblesI = ['i-14-1', 'i-14-2'];
+      if (suiv === 'non') {
+        for (const id of ciblesE) if (!Op.calc.fait({ id })) poser('echeances', id, 'na');
+        for (const id of ciblesI) if (!Op.etat.get('indicateurs', id)) poser('indicateurs', id, 'na');
+        poser('budget', 'sans_lausanne', true);
+        msg = 'Conflit examens : Hackathon Lausanne passé en Sans objet et retiré du budget';
+      } else {
+        for (const id of ciblesE) if (Op.etat.get('echeances', id) === 'na') poser('echeances', id, null);
+        for (const id of ciblesI) if (Op.etat.get('indicateurs', id) === 'na') poser('indicateurs', id, null);
+        if (Op.etat.get('budget', 'sans_lausanne')) poser('budget', 'sans_lausanne', null);
+        msg = suiv === 'oui' ? 'Dates d’examens compatibles avec Lausanne' : 'Décision examens M1 effacée';
+      }
+    } else if (cle === 'e-17-3') {
+      const ciblesE = ['e-17-4', 'e-17-5', 'e-17-6'];
+      if (suiv === 'non') {
+        for (const id of ciblesE) if (!Op.calc.fait({ id })) poser('echeances', id, 'na');
+        if (!Op.etat.get('indicateurs', 'i-17-2')) poser('indicateurs', 'i-17-2', 'na');
+        poser('indicateurs', 'i-17-1', true);
+        poser('reglages', 'tranche_biohackathon', true);
+        msg = 'BioHackathon reporté à 2028 : étapes en ligne passées en Sans objet';
+      } else {
+        for (const id of ciblesE) if (Op.etat.get('echeances', id) === 'na') poser('echeances', id, null);
+        if (Op.etat.get('indicateurs', 'i-17-2') === 'na') poser('indicateurs', 'i-17-2', null);
+        poser('indicateurs', 'i-17-1', suiv === 'oui' ? true : null);
+        msg = suiv === 'oui' ? 'BioHackathon en ligne confirmé' : 'Décision BioHackathon effacée';
+      }
+    } else if (cle === 'e-18-2') {
+      if (suiv === 'non') {
+        if (!Op.calc.fait({ id: 'e-18-3' })) poser('echeances', 'e-18-3', 'na');
+        poser('budget', 'sans_ielts-toefl', true);
+        msg = 'IELTS/TOEFL non exigé : échéance en Sans objet et dépense retirée du budget';
+      } else {
+        if (Op.etat.get('echeances', 'e-18-3') === 'na') poser('echeances', 'e-18-3', null);
+        if (Op.etat.get('budget', 'sans_ielts-toefl')) poser('budget', 'sans_ielts-toefl', null);
+        msg = suiv === 'oui' ? 'IELTS/TOEFL exigé : échéance et budget conservés' : 'Décision IELTS/TOEFL effacée';
+      }
+    }
+    Op.annonce(msg, {
+      annuler: () => {
+        for (const [n, k, av] of [...retours].reverse()) {
+          if (av === undefined || av === null) Op.etat.suppr(n, k); else Op.etat.set(n, k, av);
+        }
+      }
+    });
+  },
   demarrer() {
     let verrou = false;
     const sync = fn => { if (verrou) return; verrou = true; try { fn(); } finally { verrou = false; } };
     const premierDimanche = m => { let d = m + '-01'; while (Op.jourSemaine(d) !== 6) d = Op.plusJours(d, 1); return d; };
 
-    // 1. Mesure de débit (indicateurs/debit_2027-MM) -> Échéance e-3-db-2027-MM (ou e-3-2 en janvier)
+    // Passe initiale de réconciliation pour les sauvegardes déjà existantes
+    sync(() => {
+      const inds = Op.etat.tout('indicateurs'), echs = Op.etat.tout('echeances');
+      for (const [k, val] of Object.entries(inds)) {
+        if (k.startsWith('debit_') && +val > 0) {
+          const m = k.slice(6), ech = m === '2027-01' ? 'e-3-2' : 'e-3-db-' + m;
+          if (Op.donnees.echeances?.some(e => e.id === ech) && !echs[ech]) Op.etat.set('echeances', ech, true);
+        }
+      }
+      for (const [ech, ind] of PAIRES_ECH_IND) {
+        const ef = Op.calc.fait({ id: ech }), inf = inds[ind] === true || +inds[ind] >= 1;
+        if (ef && !inf && inds[ind] !== 'na') Op.etat.set('indicateurs', ind, true);
+        else if (inf && !ef && echs[ech] !== 'na') Op.etat.set('echeances', ech, true);
+      }
+    });
+
+    // 1. Indicateurs (débit + 9 paires 1-à-1 + Duolingo >= 95) -> Échéances
     Op.etat.sur('indicateurs', (_, cles) => sync(() => {
       for (const k of cles) {
-        if (!k.startsWith('debit_')) continue;
-        const m = k.slice(6), v = +Op.etat.get('indicateurs', k, 0) > 0, ech = m === '2027-01' ? 'e-3-2' : 'e-3-db-' + m;
-        if (Op.donnees.echeances?.some(e => e.id === ech)) Op.etat.set('echeances', ech, v ? true : null);
+        if (k.startsWith('debit_')) {
+          const m = k.slice(6), v = +Op.etat.get('indicateurs', k, 0) > 0, ech = m === '2027-01' ? 'e-3-2' : 'e-3-db-' + m;
+          if (Op.donnees.echeances?.some(e => e.id === ech)) Op.etat.set('echeances', ech, v ? true : null);
+          continue;
+        }
+        if (k === 'i-1-1' && +Op.etat.get('indicateurs', k, 0) >= 95 && !Op.calc.resolu({ id: 'e-1-3' })) {
+          Op.etat.set('echeances', 'e-1-3', 'na');
+          if (!Op.etat.get('dispositions', 'd-1-6')) Op.etat.set('dispositions', 'd-1-6', 'na');
+        }
+        const paire = PAIRES_ECH_IND.find(p => p[1] === k);
+        if (paire) {
+          const v = Op.etat.get('indicateurs', k);
+          if (v === 'na') Op.etat.set('echeances', paire[0], 'na');
+          else Op.etat.set('echeances', paire[0], (v === true || +v >= 1) ? true : null);
+        }
       }
     }));
 
@@ -2684,20 +2815,27 @@ Op.services.coherence = {
       }
     }));
 
-    // 3. Échéances de série (e-22-pt-*, e-7-cy-*) -> Habitudes mensuelles
+    // 3. Échéances (séries + 9 paires 1-à-1) -> Habitudes & Indicateurs
     Op.etat.sur('echeances', (_, cles) => sync(() => {
       const tout = Op.etat.tout('habitudes'), auj = Op.aujourdhui();
       for (const k of cles) {
         if (k.startsWith('e-22-pt-')) {
-          const m = k.slice(8, 15), fait = !!Op.etat.get('echeances', k);
+          const m = k.slice(8, 15), fait = Op.calc.fait({ id: k });
           const exist = Object.keys(tout).filter(x => x.startsWith('point-budget_' + m) && +tout[x] > 0);
           if (fait && !exist.length) Op.etat.set('habitudes', 'point-budget_' + (auj.startsWith(m) ? auj : premierDimanche(m)), 1);
           else if (!fait && exist.length) for (const x of exist) Op.etat.suppr('habitudes', x);
         } else if (k.startsWith('e-7-cy-')) {
-          const m = k.slice(7, 14), fait = !!Op.etat.get('echeances', k);
+          const m = k.slice(7, 14), fait = Op.calc.fait({ id: k });
           const exist = Object.keys(tout).filter(x => x.startsWith('cyber_' + m) && +tout[x] > 0);
           if (fait && !exist.length) Op.etat.set('habitudes', 'cyber_' + (auj.startsWith(m) ? auj : m + '-01'), 1);
           else if (!fait && exist.length) for (const x of exist) Op.etat.suppr('habitudes', x);
+        } else {
+          const paire = PAIRES_ECH_IND.find(p => p[0] === k);
+          if (paire) {
+            const st = Op.calc.etatItem('echeances', k);
+            if (st === 'na') Op.etat.set('indicateurs', paire[1], 'na');
+            else Op.etat.set('indicateurs', paire[1], (st === 'fait' || st === 'oui' || st === 'non') ? true : null);
+          }
         }
       }
     }));
@@ -2812,11 +2950,14 @@ function ranger(genes, ecart) {
 }
 
 function prochaine(n) {
-  const auj = Op.aujourdhui(), l = Op.calc.echeancesDe(n).filter(e => !Op.calc.fait(e));
-  return { suite: l.filter(e => finDe(e) >= auj).sort((a, b) => finDe(a) < finDe(b) ? -1 : 1)[0], retards: l.filter(Op.calc.enRetard).length };
+  const auj = Op.aujourdhui(), l = Op.calc.echeancesDe(n).filter(e => !Op.calc.resolu(e));
+  const retards = l.filter(Op.calc.enRetard);
+  const suite = retards.sort((a, b) => finDe(a) < finDe(b) ? -1 : 1)[0]
+    || l.filter(e => finDe(e) >= auj).sort((a, b) => !!a.facultatif - !!b.facultatif || (finDe(a) < finDe(b) ? -1 : 1))[0];
+  return { suite, retards: retards.length };
 }
 const quand = e => e.ferme && e.fin ? `${Op.fmt(e.fin, { court: true })} (${Op.relatif(e.fin)})` : e.fin ? `vers le ${Op.fmt(e.fin, { court: true })}` : `${Op.MOIS[+e.mois.slice(5, 7) - 1]}${e.mois.slice(0, 4) !== String(AN) ? ' ' + e.mois.slice(0, 4) : ''}, date à préciser`;
-const etatTexte = n => { const p = Op.calc.avancement(n), l = Op.calc.echeancesDe(n), f = l.filter(Op.calc.fait).length; return Op.calc.projetFait(n) ? 'Projet terminé' : l.length ? `${f} échéance${f > 1 ? 's' : ''} sur ${l.length} cochée${f > 1 ? 's' : ''}` : `${Math.round(p * 100)} %`; };
+const etatTexte = n => { const p = Op.calc.avancement(n), l = Op.calc.echeancesDe(n).filter(e => !e.facultatif && !Op.calc.estNA('echeances', e.id)), f = l.filter(Op.calc.fait).length; return Op.calc.projetFait(n) ? 'Projet terminé' : l.length ? `${f} échéance${f > 1 ? 's' : ''} sur ${l.length} cochée${f > 1 ? 's' : ''}` : `${Math.round(p * 100)} %`; };
 const nomAccessible = p => { const { suite, retards } = prochaine(p.n); return `Projet ${p.n}, ${p.titre}. Rang ${p.rang}. ${etatTexte(p.n)}.${retards ? ` ${retards} en retard.` : ''}${suite && !Op.calc.projetFait(p.n) ? ` Prochaine échéance : ${suite.titre}, ${quand(suite)}.` : ''}`; };
 
 const fiche = p => {
@@ -2927,7 +3068,8 @@ Op.carte = (el, { surProjet } = {}) => {
     dessin.querySelector(`[data-n="${choisi}"]`)?.setAttribute('tabindex', '0');
     if (compact) for (const a of dessin.querySelectorAll('.carte-gene')) a.setAttribute('role', 'button');
     boite.hidden = !compact; masquer();
-    Op.poser(listeAn, annuels.length ? Op.h`<h3>Toute l'année</h3><ul>${annuels.map(g => Op.h`<li><a href="#projet-${g.n}" data-lien="${g.n}" data-sec="${g.p.section}"><span class="pastille">${g.n}</span>${g.p.court}</a></li>`)}</ul>` : '');
+    const secs = Op.donnees.sections || [];
+    Op.poser(listeAn, Op.h`${annuels.length ? Op.h`<h3>Toute l'année</h3><ul>${annuels.map(g => Op.h`<li><a href="#projet-${g.n}" data-lien="${g.n}" data-sec="${g.p.section}"><span class="pastille">${g.n}</span>${g.p.court}</a></li>`)}</ul>` : ''}${secs.length ? Op.h`<div class="carte-legende" aria-label="Sections">${secs.map(s => Op.h`<span class="section-nom" data-sec="${s.id}"><span class="pastille">${s.id}</span>${s.titre}</span>`)}</div>` : ''}`);
     racine.querySelector('.carte-mode').textContent = `Les flèches extérieures suivent les dates de chaque projet, l'anneau intérieur réunit ceux qui durent toute l'année. Une flèche se remplit quand tu coches ses échéances.${compact ? ` Le repère marque le ${Op.fmt(auj)}.` : ''}`;
     actualiser(true);
   }
@@ -3305,10 +3447,33 @@ function retirer(id) { fichiers = id ? fichiers.filter(f => f.id !== id) : []; g
 
 /* ---------- Lecture commune ---------- */
 const ordre = (a, b) => a.debut < b.debut ? -1 : a.debut > b.debut ? 1 : (b.journee - a.journee) || (a.heureDebut < b.heureDebut ? -1 : a.heureDebut > b.heureDebut ? 1 : a.titre.localeCompare(b.titre, 'fr'));
+const BASE_URL = /^https?:/.test(location.origin) ? location.origin + location.pathname.replace(/index\.html$/, '') : 'https://gladjne.github.io/operon/';
+const lienFiche = e => e.projet ? `${BASE_URL}#projet-${e.projet}` : `${BASE_URL}#agenda-${plage(e)?.debut || ''}`;
+const detectesGoogle = new Set();
+
+function idOperonDe(evt) {
+  const uid = String(evt?.id || '');
+  const mUid = uid.match(/^(.+)@operon\.local$/i);
+  if (mUid) return mUid[1];
+  const txt = `${evt?.lien || ''} ${evt?.description || ''}`;
+  const mProj = txt.match(/#projet-(\d+)/);
+  if (mProj) {
+    const n = +mProj[1], ech = (Op.donnees.echeances || []).find(x => x.projet === n && plage(x)?.debut === evt.debut && (titreSur(x) === evt.titre || x.titre === evt.titre));
+    if (ech) return ech.id;
+  }
+  return null;
+}
+
 function evenements(debut, fin) {
   const vus = new Map(), cals = agendas().filter(c => c.visible);
   for (const c of cals) {
-    const ajouter = (l, a, b) => { for (const e of l) if (e.debut <= b && e.fin >= a) { const k = c.id + '\n' + e.id; if (!vus.has(k)) vus.set(k, { ...e, couleur: c.couleur }); } };
+    const ajouter = (l, a, b) => {
+      for (const e of l) {
+        const oid = idOperonDe(e);
+        if (oid) { detectesGoogle.add(oid); continue; } // Déjà affiché côté Opéron : évite tout doublon
+        if (e.debut <= b && e.fin >= a) { const k = c.id + '\n' + e.id; if (!vus.has(k)) vus.set(k, { ...e, couleur: c.couleur }); }
+      }
+    };
     if (c.local) { try { ajouter(evenementsIcs(fichiers.find(f => f.id === c.id), debut, fin), debut, fin); } catch (e) { console.warn('ics', e); } continue; }
     for (const m of moisEntre(debut, fin)) { // le mois chargé fait foi ; sinon, ce que les mois voisins ont débordé
       const a = debut > m + '-01' ? debut : m + '-01', z = finDeMois(m), b = fin < z ? fin : z;
@@ -3329,13 +3494,51 @@ const conflits = e => { const p = e?.type === 'evenement' && plage(e); return p 
 /* ---------- Export .ics et lien Google ---------- */
 const encodeur = new TextEncoder(), compact = iso => iso.replace(/-/g, ''), echapper = s => String(s ?? '').replace(/\\/g, '\\\\').replace(/\r\n?|\n/g, '\\n').replace(/([,;])/g, '\\$1').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '');
 function plier(l) { let s = '', n = 0; for (const c of l) { const o = encodeur.encode(c).length; if (n + o > 75) { s += '\r\n '; n = 1; } s += c; n += o; } return s; }
-const detailTexte = e => [Op.calc.projet(e.projet) ? `Projet ${e.projet}${NB}: ${Op.calc.projet(e.projet).titre}` : '', e.source, e.incertain ? `À vérifier${NB}: ${e.incertain}` : ''].filter(Boolean).join('\n');
+const detailTexte = e => [Op.calc.projet(e.projet) ? `Projet ${e.projet}${NB}: ${Op.calc.projet(e.projet).titre}` : '', e.source, e.incertain ? `À vérifier${NB}: ${e.incertain}` : '', `Fiche Opéron${NB}: ${lienFiche(e)}`].filter(Boolean).join('\n');
+
+function infoGoogle(e) {
+  if (!e) return null;
+  const g = Op.etat.get('reglages', 'gcal_' + e.id);
+  if (g && typeof g === 'object') return g;
+  if (detectesGoogle.has(e.id)) return { debut: plage(e)?.debut, fin: plage(e)?.fin, mode: 'detecte', le: '' };
+  return null;
+}
+function estDansGoogle(e) {
+  const g = infoGoogle(e), p = plage(e);
+  if (!g || !p) return null;
+  return (g.debut === p.debut && g.fin === p.fin) ? 'ok' : 'modifie';
+}
+function marquerGoogle(e, mode = 'lien') {
+  const p = plage(e); if (!p) return;
+  Op.etat.set('reglages', 'gcal_' + e.id, { debut: p.debut, fin: p.fin, mode, le: Op.aujourdhui() });
+  prevenir();
+}
+function demarquerGoogle(e) {
+  if (!e) return;
+  detectesGoogle.delete(e.id);
+  Op.etat.suppr('reglages', 'gcal_' + e.id);
+  prevenir();
+}
+function marquerLotGoogle(liste, mode = 'ics') {
+  const avant = [];
+  for (const e of liste) {
+    const p = plage(e); if (!p) continue;
+    const k = 'gcal_' + e.id;
+    avant.push([k, Op.etat.get('reglages', k)]);
+    Op.etat.set('reglages', k, { debut: p.debut, fin: p.fin, mode, le: Op.aujourdhui() });
+  }
+  prevenir();
+  return () => { for (const [k, av] of avant) av === undefined ? Op.etat.suppr('reglages', k) : Op.etat.set('reglages', k, av); prevenir(); };
+}
+
 // Les échéances sans jour précis ne sont pas exportées : aucun jour n'est inventé.
 function ics(echeances) {
+  const seq = (+Op.etat.get('reglages', 'ics_seq', 0) || 0) + 1;
+  Op.etat.set('reglages', 'ics_seq', seq);
   const t = new Date().toISOString().replace(/[-:]|\.\d+/g, ''), l = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Operon//Echeances 2027//FR', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:Opéron'];
   for (const e of echeances) {
     const p = plage(e); if (!p) continue; const s = Op.calc.section(Op.calc.projet(e.projet)?.section);
-    l.push('BEGIN:VEVENT', `UID:${e.id}@operon.local`, `DTSTAMP:${t}`, `DTSTART;VALUE=DATE:${compact(p.debut)}`, `DTEND;VALUE=DATE:${compact(Op.plusJours(p.fin, 1))}`, `SUMMARY:${echapper(titreSur(e))}`, `DESCRIPTION:${echapper(detailTexte(e))}`);
+    l.push('BEGIN:VEVENT', `UID:${e.id}@operon.local`, `DTSTAMP:${t}`, `LAST-MODIFIED:${t}`, `SEQUENCE:${seq}`, `DTSTART;VALUE=DATE:${compact(p.debut)}`, `DTEND;VALUE=DATE:${compact(Op.plusJours(p.fin, 1))}`, `SUMMARY:${echapper(titreSur(e))}`, `DESCRIPTION:${echapper(detailTexte(e))}`, `URL:${lienFiche(e)}`);
     if (s) l.push(`CATEGORIES:${echapper(s.titre)}`);
     l.push('TRANSP:TRANSPARENT');
     // 9 h du matin, sept jours puis un jour avant (compté depuis minuit le jour dit)
@@ -3355,6 +3558,7 @@ const S = Op.services.agenda = {
   etat: 'absent', code: '', message: '', bouton: '', lien: null, misAJour: null,
   get occupe() { return !!connexion || Object.keys(enCours).length > 0; },
   connecter, charger, evenements, agendas, basculer, conflits, plage, aConfirmer, ics, lienGoogle, importer, retirer, copieFichiers, remettreFichiers,
+  estDansGoogle, infoGoogle, marquerGoogle, demarquerGoogle, marquerLotGoogle, lienFiche,
   actualiser: () => S.etat === 'relie' || (brut.length && derniere) ? charger(...derniere, { forcer: true }) : connecter(),
   deconnecter() { Op.etat.suppr('reglages', 'agenda'); oublier(); },
   sur(fn) { ecouteurs.add(fn); return () => ecouteurs.delete(fn); },
@@ -3555,12 +3759,16 @@ function blocDessous() {
   return Op.h`<div class="ag-dessous ${vg.length && d ? 'deux-colonnes' : ''}">${vg.length ? Op.h`<section><h2>${sem ? `À caler au mois ${de}` : 'À caler dans le mois'}</h2><p class="muet petit">Aucun jour précis dans le document. Choisis-en un quand tu peux.</p><ul class="echeances">${vg.map(e => ligneEcheance(e))}</ul></section>` : ''}
     ${d ? Op.h`<section><h2>${sem ? `Le mois ${de}` : 'Le mois en bref'}</h2><p class="ag-niveau">${jauge(d)}<span><strong>${charge(d)}</strong>, ${d.detail}</span></p><p>${typo(d.texte)}</p></section>` : ''}</div>`;
 }
-const aExporter = () => (Op.donnees.echeances || []).filter(e => A.plage(e) && !fait(e));
+const aExporter = (seulementNouvelles = false) => (Op.donnees.echeances || []).filter(e => A.plage(e) && !Op.calc.resolu(e) && !Op.calc.projetFait(e.projet) && (!seulementNouvelles || A.estDansGoogle(e) !== 'ok'));
 function blocFichiers() {
-  const loc = A.agendas().filter(c => c.local), n = aExporter().length;
-  return Op.h`<details class="accordeon ag-fichiers" ${v.fichiers ? Op.brut('open') : ''}><summary data-f="fichiers">Importer ou exporter un agenda</summary>${A.etat === 'absent' && A.message ? Op.h`<p class="petit">${A.message}</p>` : ''}<div class="grille" style="--min:280px"><section class="pile serre"><h3>Importer un fichier .ics</h3><p class="petit muet">Il reste sur cet appareil. Tu peux aussi le déposer n'importe où sur cette page.</p><p><label class="btn discret ag-fichier">${Op.icone('importer')} Choisir un fichier<input type="file" accept=".ics,text/calendar" class="sr" data-f="fichier"></label></p>
+  const loc = A.agendas().filter(c => c.local), toutes = aExporter(false), nouvelles = aExporter(true), deja = toutes.length - nouvelles.length;
+  const filtreNouvelles = v.exportNouvelles ?? (deja > 0 && nouvelles.length > 0);
+  const liste = filtreNouvelles ? nouvelles : toutes;
+  return Op.h`<details class="accordeon ag-fichiers" ${v.fichiers ? Op.brut('open') : ''}><summary data-f="fichiers">Importer ou exporter un agenda</summary>${A.etat === 'absent' && A.message ? Op.h`<p class="petit">${A.message}</p>` : ''}<div class="grille" style="--min:280px"><section class="pile serre"><h3>Importer un fichier .ics</h3><p class="petit muet">Il reste sur cet appareil. Les échéances déjà exportées depuis Opéron sont automatiquement reconnues sans doublon.</p><p><label class="btn discret ag-fichier">${Op.icone('importer')} Choisir un fichier<input type="file" accept=".ics,text/calendar" class="sr" data-f="fichier"></label></p>
     ${loc.length ? Op.h`<ul class="liste">${loc.map(c => Op.h`<li class="ligne"><span class="corps"><strong>${c.nom}</strong></span><button type="button" class="lien" data-retirer="${c.id}" data-f="r${c.id}" aria-label="Retirer ${c.nom}">Retirer</button></li>`)}</ul>` : ''}</section>
-    <section class="pile serre"><h3>Exporter les échéances</h3><p class="petit muet">${pluriel(n, 'échéance datée et non cochée', 'échéances datées et non cochées')}, avec un rappel sept jours et un jour avant. Google Agenda, Apple et Outlook lisent ce fichier.</p><div class="rangee"><button type="button" class="btn discret" data-act="exporter" data-f="exporter">${Op.icone('telecharger')} Fichier .ics</button><button type="button" class="lien" data-act="copier" data-f="copier">Copier le contenu</button></div></section></div>
+    <section class="pile serre"><h3>Exporter vers Google Agenda (.ics)</h3><p class="petit muet">${pluriel(liste.length, 'échéance datée prête à exporter', 'échéances datées prêtes à exporter')} (avec lien retour vers la fiche Opéron et rappels J−7 / J−1). Astuce${NB}: importe le fichier dans un sous-agenda dédié «${NB}Opéron${NB}» pour mettre à jour sans doublon.</p>
+    ${deja > 0 ? Op.h`<label class="coche petit"><input type="checkbox" data-export-nouvelles${filtreNouvelles ? Op.brut(' checked') : ''}><span>Uniquement les non ajoutées à Google Agenda (${deja} déjà ajoutée${deja > 1 ? 's' : ''})</span></label>` : ''}
+    <div class="rangee"><button type="button" class="btn discret" data-act="exporter" data-f="exporter"${!liste.length ? Op.brut(' disabled') : ''}>${Op.icone('telecharger')} Fichier .ics (${liste.length})</button><button type="button" class="lien" data-act="copier" data-f="copier"${!liste.length ? Op.brut(' disabled') : ''}>Copier le contenu</button></div></section></div>
     ${A.etat === 'relie' ? Op.h`<p><button type="button" class="lien" data-act="deconnecter" data-f="deconnecter">Ne plus afficher Google Agenda</button></p>` : ''}</details>`;
 }
 
@@ -3582,12 +3790,21 @@ function dessiner() {
 const pied = plus => Op.h`<div class="actions"><button type="button" class="btn discret" data-fermer>Fermer</button>${plus || ''}</div>`;
 function detailEcheance(x) {
   const p = Op.calc.projet(x.projet), pl = A.plage(x), lien = A.lienGoogle(x), c = A.conflits(x), dates = pl && [x.debut || pl.debut, x.fin || pl.fin], termine = Op.calc.projetFait(x.projet);
+  const st = Op.calc.etatItem('echeances', x.id), gStat = A.estDansGoogle(x), gInfo = A.infoGoogle(x);
+  const btnGoogle = !lien ? '' : gStat === 'ok'
+    ? Op.h`<span class="etiquette succes">${Op.icone('coche')} Dans Google Agenda${gInfo?.le ? ` (${Op.fmt(gInfo.le, { court: true })})` : ''}</span><button type="button" class="btn discret" data-gcal-rouvrir="${x.id}">Rouvrir…</button><button type="button" class="lien petit" data-gcal-retirer="${x.id}">Retirer le repère</button>`
+    : gStat === 'modifie'
+    ? Op.h`<a class="btn plein" href="${lien}" target="_blank" rel="noopener" data-gcal="${x.id}">Mettre à jour dans Google Agenda</a>`
+    : Op.h`<a class="btn plein" href="${lien}" target="_blank" rel="noopener" data-gcal="${x.id}">${Op.icone('ajouter')} Ajouter à Google Agenda</a>`;
+  const controle = x.choix && !termine
+    ? Op.h`<div class="decision-bar"><span class="petit muet">Décision${NB}:</span><div class="segments" role="group" aria-label="${x.titre}"><button type="button" data-dec-ech="${x.id}" data-val="oui" aria-pressed="${st === 'oui'}">${x.choix.oui}</button><button type="button" data-dec-ech="${x.id}" data-val="non" aria-pressed="${st === 'non'}">${x.choix.non}</button></div></div>`
+    : Op.h`<div class="rangee"><label class="coche">${coche(x, 'b' + x.id)}<span>${termine ? 'Fait, le projet est terminé' : st === 'na' ? 'Sans objet' : "C'est fait"}</span></label>${(x.facultatif || st === 'na') && !termine ? Op.h`<button type="button" class="lien petit" data-na-ech="${x.id}">${st === 'na' ? 'Rétablir' : 'Sans objet'}</button>` : ''}</div>`;
   return Op.h`<div data-sec="${sectionDe(x)}" class="pile">${p ? Op.h`<a class="section-nom" href="#projet-${p.n}"><span class="pastille">${p.n}</span> ${p.titre}</a>` : ''}<h2 id="ag-dt">${x.titre}</h2>
-    <div class="rangee"><strong>${dates ? majuscule(intervalle(...dates)) : `${majuscule(Op.MOIS[+x.mois.slice(5, 7) - 1])} ${x.mois.slice(0, 4)}, jour à choisir`}</strong>${pl ? Op.h`<span class="muet">${pl.debut <= Op.aujourdhui() && pl.fin > Op.aujourdhui() ? 'en cours' : Op.relatif(pl.debut > Op.aujourdhui() ? pl.debut : pl.fin)}</span>` : ''}${Op.calc.enRetard(x) ? Op.h`<span class="badge-retard">En retard</span>` : ''}${A.aConfirmer(x) ? Op.h`<span class="etiquette">À confirmer</span>` : ''}${x.facultatif ? Op.h`<span class="etiquette">Facultatif</span>` : ''}</div>
+    <div class="rangee"><strong>${dates ? majuscule(intervalle(...dates)) : `${majuscule(Op.MOIS[+x.mois.slice(5, 7) - 1])} ${x.mois.slice(0, 4)}, jour à choisir`}</strong>${pl ? Op.h`<span class="muet">${pl.debut <= Op.aujourdhui() && pl.fin > Op.aujourdhui() ? 'en cours' : Op.relatif(pl.debut > Op.aujourdhui() ? pl.debut : pl.fin)}</span>` : ''}${Op.calc.enRetard(x) ? Op.h`<span class="badge-retard">En retard</span>` : ''}${A.aConfirmer(x) ? Op.h`<span class="etiquette">À confirmer</span>` : ''}${x.facultatif ? Op.h`<span class="etiquette">Facultatif</span>` : ''}${st === 'na' ? Op.h`<span class="etiquette">Sans objet</span>` : ''}</div>
     ${x.source ? Op.h`<blockquote class="ag-source">«${NB}${typo(x.source)}${NB}»</blockquote>` : ''}${x.incertain ? Op.h`<p class="petit"><strong>À vérifier${NB}:</strong> ${typo(x.incertain)}</p>` : ''}
-    <label class="coche">${coche(x, 'b' + x.id)}<span>${termine ? 'Fait, le projet est terminé' : "C'est fait"}</span></label>
+    ${controle}
     ${c.length ? Op.h`<div class="avis"><div><strong>${pluriel(c.length, 'événement')} de ton agenda sur cette période</strong><ul>${c.slice(0, 5).map(g => Op.h`<li>${Op.fmt(g.debut, { court: true })}, ${heure(g.heureDebut)}${NB}: ${g.titre}</li>`)}${c.length > 5 ? Op.h`<li class="muet">et ${pluriel(c.length - 5, 'autre')}</li>` : ''}</ul></div></div>` : ''}
-    ${pied(Op.h`${p ? Op.h`<a class="btn" href="#projet-${p.n}">Ouvrir la fiche</a>` : ''}${lien ? Op.h`<a class="btn plein" href="${lien}" target="_blank" rel="noopener">Ajouter à Google Agenda</a>` : ''}`)}</div>`;
+    ${pied(Op.h`${p ? Op.h`<a class="btn" href="#projet-${p.n}">Ouvrir la fiche</a>` : ''}${btnGoogle}`)}</div>`;
 }
 function detailEvenement(x) {
   const cal = A.agendas().find(c => c.id === x.calId), lien = /^https:\/\//.test(x.lien) ? x.lien : '';
@@ -3622,11 +3839,31 @@ const mode = m => { v.mode = m; Op.etat.set('reglages', 'agenda_mode', m); };
 const ACTES = {
   aujourdhui: () => aller(Op.aujourdhui(), true), relier: () => A.connecter(), actualiser: () => { if (!A.occupe) A.actualiser(); },
   filtres: () => { v.filtres = !v.filtres; dessiner(); }, passes: () => { v.passes = !v.passes; dessiner(); },
-  exporter: async () => { if (await Op.telecharger('operon-echeances-2027.ics', A.ics(aExporter()), 'text/calendar')) Op.annonce('Fichier .ics enregistré'); else Op.annonce("Le fichier n'a pas pu être enregistré. Copie le contenu à la place.", { ton: 'erreur' }); },
-  copier: async () => { const ok = await Op.copier(A.ics(aExporter())); Op.annonce(ok ? 'Contenu copié. Colle-le dans un fichier terminé par .ics.' : "La copie n'a pas fonctionné.", ok ? {} : { ton: 'erreur' }); },
+  exporter: async () => {
+    const toutes = aExporter(false), nouvelles = aExporter(true), deja = toutes.length - nouvelles.length;
+    const liste = (v.exportNouvelles ?? (deja > 0 && nouvelles.length > 0)) ? nouvelles : toutes;
+    if (!liste.length) return Op.annonce('Toutes les échéances datées sont déjà dans Google Agenda');
+    if (await Op.telecharger('operon-echeances-2027.ics', A.ics(liste), 'text/calendar')) {
+      const annuler = A.marquerLotGoogle(liste, 'ics');
+      Op.annonce(`Fichier .ics enregistré (${pluriel(liste.length, 'échéance')}, marquées dans Google Agenda)`, { annuler });
+    } else Op.annonce("Le fichier n'a pas pu être enregistré. Copie le contenu à la place.", { ton: 'erreur' });
+  },
+  copier: async () => {
+    const toutes = aExporter(false), nouvelles = aExporter(true), deja = toutes.length - nouvelles.length;
+    const liste = (v.exportNouvelles ?? (deja > 0 && nouvelles.length > 0)) ? nouvelles : toutes;
+    const ok = await Op.copier(A.ics(liste));
+    if (ok) { const annuler = A.marquerLotGoogle(liste, 'ics'); Op.annonce('Contenu .ics copié et échéances marquées.', { annuler }); }
+    else Op.annonce("La copie n'a pas fonctionné.", { ton: 'erreur' });
+  },
   deconnecter: async () => { if (await Op.confirmer({ titre: `Ne plus afficher Google Agenda${NB}?`, texte: "Tes événements disparaissent d'Opéron. Rien ne change dans Google Agenda, et tu peux le relier de nouveau.", oui: 'Ne plus afficher' })) A.deconnecter(); }
 };
-function clic(ev) {
+async function clic(ev) {
+  const aG = ev.target.closest?.('[data-gcal]');
+  if (aG && v?.racine.contains(aG)) {
+    const e = (Op.donnees.echeances || []).find(x => x.id === aG.dataset.gcal);
+    if (e) { A.marquerGoogle(e, 'lien'); Op.annonce('Marqué comme ajouté à Google Agenda', { annuler: () => A.demarquerGoogle(e) }); }
+    return;
+  }
   const c = ev.target.closest('button, summary'); if (!c || !v || !v.racine.contains(c)) return; const d = c.dataset;
   if (c.tagName === 'SUMMARY') return void setTimeout(() => { if (v) v.fichiers = !!v.corps.querySelector('.ag-fichiers')?.open; });
   if (d.fermer !== undefined) v.boite.close(); else if (d.act) ACTES[d.act](); else if (d.pas) pas(+d.pas);
@@ -3635,6 +3872,20 @@ function clic(ev) {
   else if (d.mois) { mode('mois'); aller(d.mois + '-01', false); window.scrollTo(0, 0); }
   else if (d.section) { const m = masquees(); Op.etat.set('reglages', 'agenda_sections', m.includes(d.section) ? m.replace(d.section, '') : m + d.section); }
   else if (d.cal) A.basculer(d.cal); else if (d.retirer) A.retirer(d.retirer);
+  else if (d.decEch) Op.services.coherence?.appliquerDecision('echeances', d.decEch, d.val);
+  else if (d.naEch) {
+    const av = Op.etat.get('echeances', d.naEch), na = av === 'na' ? null : 'na';
+    Op.etat.set('echeances', d.naEch, na);
+    Op.annonce(na ? 'Échéance passée en Sans objet' : 'Échéance rétablie', { annuler: () => av === undefined ? Op.etat.suppr('echeances', d.naEch) : Op.etat.set('echeances', d.naEch, av) });
+  } else if (d.gcalRetirer) {
+    const e = (Op.donnees.echeances || []).find(x => x.id === d.gcalRetirer);
+    if (e) { A.demarquerGoogle(e); Op.annonce('Repère Google Agenda retiré', { annuler: () => A.marquerGoogle(e, 'lien') }); }
+  } else if (d.gcalRouvrir) {
+    const e = (Op.donnees.echeances || []).find(x => x.id === d.gcalRouvrir), gInfo = A.infoGoogle(e);
+    if (e && await Op.confirmer({ titre: `Ouvrir de nouveau dans Google Agenda${NB}?`, texte: `Déjà ajoutée${gInfo?.le ? ` le ${Op.fmt(gInfo.le)}` : ''}. Google Agenda ne détecte pas les doublons via ce lien : ouvrir le formulaire créera un deuxième événement.`, oui: 'Ouvrir quand même' })) {
+      window.open(A.lienGoogle(e), '_blank', 'noopener'); A.marquerGoogle(e, 'lien');
+    }
+  }
 }
 function clavier(ev) {
   if (!['ArrowLeft', 'ArrowRight'].includes(ev.key) || ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey || document.querySelector('dialog[open]') || ev.target.closest?.('input:not([type="checkbox"]), textarea, select')) return;
@@ -3650,7 +3901,7 @@ Op.vue({
     const racine = el.firstElementChild; v = { racine, corps: racine.children[0], boite: racine.children[1], jour, choisi: !p || p.length === 10, mode: modeChoisi(), defile: null, fin: [] };
     if (v.mode === 'annee' && p) v.mode = 'mois'; // un lien vers un mois ou un jour montre ce mois
     racine.addEventListener('click', clic);
-    racine.addEventListener('change', ev => { const t = ev.target; if (t.dataset.coche) cocher(t.dataset.coche, t.checked); else if (t.type === 'file') importer(t.files[0]); });
+    racine.addEventListener('change', ev => { const t = ev.target; if (t.dataset.coche) cocher(t.dataset.coche, t.checked); else if (t.dataset.exportNouvelles !== undefined) { v.exportNouvelles = t.checked; dessiner(); } else if (t.type === 'file') importer(t.files[0]); });
     v.boite.addEventListener('close', () => { if (!v) return; v.dialogue = null; parCle(v.corps, v.retour)?.focus({ preventScroll: true }); });
     v.boite.addEventListener('click', ev => { if (ev.target === v.boite) v.boite.close(); });
     for (const t of ['dragenter', 'dragover']) racine.addEventListener(t, ev => { if ([...(ev.dataTransfer?.types || [])].includes('Files')) { ev.preventDefault(); racine.classList.add('depot'); } });
@@ -3658,7 +3909,7 @@ Op.vue({
     racine.addEventListener('drop', ev => { ev.preventDefault(); racine.classList.remove('depot'); importer(ev.dataTransfer?.files?.[0]); });
     document.addEventListener('keydown', clavier); etroit.addEventListener('change', plusTard); moyen.addEventListener('change', plusTard);
     const horloge = setInterval(repere, 60000);
-    v.fin = [A.sur(plusTard), Op.etat.sur('*', ns => { if (['echeances', 'projets', 'reglages'].includes(ns)) plusTard(); }), () => clearInterval(horloge), () => document.removeEventListener('keydown', clavier), () => etroit.removeEventListener('change', plusTard)];
+    v.fin = [A.sur(plusTard), Op.etat.sur('*', ns => { if (['echeances', 'projets', 'reglages'].includes(ns)) plusTard(); }), () => clearInterval(horloge), () => document.removeEventListener('keydown', clavier), () => etroit.removeEventListener('change', plusTard), () => moyen.removeEventListener('change', plusTard)];
     chargerGoogle(); dessiner();
   },
   quitter() { clearTimeout(minuteur); const x = v; v = null; if (x) { for (const f of x.fin) f(); if (x.boite.open) x.boite.close(); } }
@@ -3734,16 +3985,27 @@ function quand(e) {
 }
 // o : projet (montrer le projet), badge (« En retard », inutile sous ce titre), detail (raison de l'incertitude), google (lien d'ajout), cle (préfixe de clé)
 function ligne(e, o = {}) {
-  const p = C.projet(e.projet), fait = C.fait(e), retard = C.enRetard(e), q = quand(e), j = Op.aujourdhui();
-  let g = ''; if (o.google && !fait && !vague(e) && fin(e) >= j) try { g = Op.services.agenda?.lienGoogle?.(e) || ''; } catch {}
+  const p = C.projet(e.projet), st = C.etatItem('echeances', e.id), projFini = !!o.projFini, na = st === 'na', fait = projFini || C.fait(e), retard = C.enRetard(e), q = quand(e), j = Op.aujourdhui();
+  const A = Op.services.agenda, gStat = o.google && !fait && !na && !vague(e) && fin(e) >= j ? A?.estDansGoogle?.(e) : null;
+  let g = ''; if (o.google && !fait && !na && !vague(e) && fin(e) >= j) try { g = A?.lienGoogle?.(e) || ''; } catch {}
+  const badgeChoix = e.choix && (st === 'oui' || st === 'non') ? h`<span class="etiquette ${st === 'oui' ? 'succes' : 'neutre'}">${e.choix[st]}</span>` : '';
+  const lienG = !/^https:\/\//.test(g) ? '' : gStat === 'ok'
+    ? h`<span class="etiquette succes">${icone('coche')} Dans Google Agenda</span><button type="button" class="lien petit" data-gcal-rouvrir="${e.id}">Rouvrir</button><button type="button" class="lien petit" data-gcal-retirer="${e.id}">Retirer</button>`
+    : h`<a class="lien pj-google" href="${g}" target="_blank" rel="noopener" data-gcal="${e.id}">${icone('ajouter')}<span>${gStat === 'modifie' ? 'Mettre à jour Google Agenda' : 'Ajouter à Google Agenda'}<span class="sr">${NB}: ${e.titre} (nouvel onglet)</span></span></a>`;
   const infos = [
     o.projet !== false && p && h`<a class="section-nom" href="#projet-${p.n}"><span class="pastille">${p.n}</span> ${p.court || p.titre}</a>`,
+    badgeChoix,
+    na && h`<span class="etiquette">Sans objet</span>`,
     retard && o.badge !== false && h`<span class="badge-retard">En retard</span>`,
-    !vague(e) && !e.ferme && !fait && h`<span class="etiquette">À confirmer</span>`,
-    e.facultatif && !fait && h`<span class="etiquette">Facultatif</span>`,
-    /^https:\/\//.test(g) && h`<a class="lien pj-google" href="${g}" target="_blank" rel="noopener">${icone('ajouter')}<span>Ajouter à Google Agenda<span class="sr">${NB}: ${e.titre} (nouvel onglet)</span></span></a>`
+    !vague(e) && !e.ferme && !fait && !na && h`<span class="etiquette">À confirmer</span>`,
+    e.facultatif && !fait && !na && h`<span class="etiquette">Facultatif</span>`,
+    (e.facultatif || na) && !projFini && h`<button type="button" class="lien petit" data-na-ech="${e.id}">${na ? 'Rétablir' : 'Sans objet'}</button>`,
+    lienG
   ].filter(Boolean);
-  return h`<li class="echeance${retard ? ' retard' : ''}${fait ? ' fait' : ''}" data-cle="${e.id}" data-sec="${p?.section || ''}"><label class="coche"><input type="checkbox" data-ech="${e.id}"${fait ? Op.brut(' checked') : ''}><span>${e.titre}</span></label><p class="quand">${q.iso ? h`<time datetime="${q.iso}">${q.date}</time>` : q.date}<small>${q.distance}</small></p>${infos.length ? h`<div class="infos">${infos}</div>` : ''}${o.detail && e.incertain && !fait ? h`<p class="pj-raison muet petit">${e.incertain}</p>` : ''}</li>`;
+  const tete = e.choix && !projFini
+    ? h`<div class="ech-decision"><span class="ech-titre">${e.titre}</span><div class="segments petit" role="group" aria-label="${e.titre}"><button type="button" data-dec-ech="${e.id}" data-val="oui" aria-pressed="${st === 'oui'}">${e.choix.oui}</button><button type="button" data-dec-ech="${e.id}" data-val="non" aria-pressed="${st === 'non'}">${e.choix.non}</button></div></div>`
+    : h`<label class="coche"><input type="checkbox" data-ech="${e.id}"${fait ? Op.brut(' checked') : ''}${projFini || na ? Op.brut(' disabled') : ''}><span>${e.titre}</span></label>`;
+  return h`<li class="echeance${retard ? ' retard' : ''}${fait ? ' fait' : ''}${na ? ' sans-objet' : ''}" data-cle="${e.id}" data-sec="${p?.section || ''}">${tete}<p class="quand">${q.iso ? h`<time datetime="${q.iso}">${q.date}</time>` : q.date}<small>${q.distance}</small></p>${infos.length ? h`<div class="infos">${infos}</div>` : ''}${o.detail && e.incertain && !fait && !na ? h`<p class="pj-raison muet petit">${e.incertain}</p>` : ''}</li>`;
 }
 const echeance = id => (Op.donnees.echeances || []).find(e => e.id === id);
 // Coche ou décoche, avec annulation. Renvoie l'état d'avant.
@@ -3754,12 +4016,32 @@ function basculer(ns, cle, valeur, texte) {
 function cocherProjet(n, oui) { const p = C.projet(n); basculer('projets', 'p' + n, oui, `${p?.court || 'Projet ' + n}${NB}: projet ${oui ? 'terminé' : 'rouvert'}`); }
 function ecouterCoches(racine, avant) {
   Op.sur(racine, 'change', '[data-ech]', c => { avant?.(c); basculer('echeances', c.dataset.ech, c.checked, c.checked ? 'Échéance cochée' : 'Échéance décochée'); });
+  Op.sur(racine, 'click', '[data-dec-ech]', b => { avant?.(b); Op.services.coherence?.appliquerDecision('echeances', b.dataset.decEch, b.dataset.val); });
+  Op.sur(racine, 'click', '[data-na-ech]', b => {
+    avant?.(b); const id = b.dataset.naEch, av = Op.etat.get('echeances', id), na = av === 'na' ? null : 'na';
+    if (na) Op.etat.set('echeances', id, na); else Op.etat.suppr('echeances', id);
+    Op.annonce(na ? 'Passé en Sans objet' : 'Échéance rétablie', { annuler: () => av === undefined ? Op.etat.suppr('echeances', id) : Op.etat.set('echeances', id, av) });
+  });
+  Op.sur(racine, 'click', '[data-gcal]', a => {
+    const e = echeance(a.dataset.gcal);
+    if (e) { Op.services.agenda?.marquerGoogle?.(e, 'lien'); Op.annonce('Marqué comme ajouté à Google Agenda', { annuler: () => Op.services.agenda?.demarquerGoogle?.(e) }); }
+  });
+  Op.sur(racine, 'click', '[data-gcal-retirer]', b => {
+    const e = echeance(b.dataset.gcalRetirer);
+    if (e) { Op.services.agenda?.demarquerGoogle?.(e); Op.annonce('Repère Google Agenda retiré', { annuler: () => Op.services.agenda?.marquerGoogle?.(e, 'lien') }); }
+  });
+  Op.sur(racine, 'click', '[data-gcal-rouvrir]', async b => {
+    const e = echeance(b.dataset.gcalRouvrir), A = Op.services.agenda, gInfo = A?.infoGoogle?.(e);
+    if (e && await Op.confirmer({ titre: `Ouvrir de nouveau dans Google Agenda${NB}?`, texte: `Déjà ajoutée${gInfo?.le ? ` le ${Op.fmt(gInfo.le)}` : ''}. Ouvrir ce lien de nouveau créera un doublon dans Google Agenda.`, oui: 'Ouvrir quand même' })) {
+      window.open(A.lienGoogle(e), '_blank', 'noopener'); A.marquerGoogle(e, 'lien');
+    }
+  });
 }
 const barre = (part, nom, fait, total) => h`<div class="barre" role="progressbar" aria-label="${nom}" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${fait}" aria-valuetext="${fait} sur ${total}"><i style="--part:${part.toFixed(3)}"></i></div>`;
-const comptables = n => C.echeancesDe(n).filter(e => !e.facultatif);
+const comptables = n => C.echeancesDe(n).filter(e => !e.facultatif && !C.estNA('echeances', e.id));
 // Prochaine échéance d'un projet : la plus ancienne en retard, sinon la prochaine datée, sinon la prochaine du mois.
 function prochaine(n) {
-  const j = Op.aujourdhui(), l = C.echeancesDe(n).filter(e => !C.fait(e)).sort(parDate);
+  const j = Op.aujourdhui(), l = C.echeancesDe(n).filter(e => !C.resolu(e)).sort(parDate);
   return l.find(C.enRetard) || l.filter(e => vague(e) ? e.mois >= j.slice(0, 7) : fin(e) >= j).sort((a, b) => !!a.facultatif - !!b.facultatif || parDate(a, b))[0] || null;
 }
 const lien = (url, texte) => /^https:\/\//.test(url || '') ? h`<a class="lien" href="${url}" target="_blank" rel="noopener"><span>${texte}<span class="sr"> (nouvel onglet)</span></span>${icone('lien')}</a>` : '';
@@ -3795,9 +4077,9 @@ function trierSemaine() {
     if (vague(e)) { if (e.mois === mois) r.mois.push(e); else if (e.mois < mois && !e.facultatif && e.type !== 'evenement') r.passe.push(e); continue; }
     const f = fin(e), d = e.debut || f;
     if (f < j) { if (!e.ferme && !e.facultatif && e.type !== 'evenement') r.passe.push(e); continue; }
-    if (f === j || d === j || (e.type === 'evenement' && d <= j && Op.ecart(d, f) < 14)) r.jour.push(e);
+    if (f === j || (d === j && (e.type === 'evenement' || Op.ecart(d, f) < 7)) || (e.type === 'evenement' && d <= j && Op.ecart(d, f) < 14)) r.jour.push(e);
     else if (f <= bout || (d > j && d <= bout)) r.semaine.push(e);
-    else if (d < j) r.cours.push(e);
+    else if (d <= j) r.cours.push(e);
     else r.suite.push(e);
   }
   for (const k of ['jour', 'semaine', 'cours', 'suite', 'mois']) r[k].sort(parDate);
@@ -3859,8 +4141,9 @@ function blocHabitudes() {
   const compteur = a => a.x.frequence === 'jour' ? 'Chaque jour' : `${a.periode} sur ${a.but} ${a.x.frequence === 'semaine' ? 'cette semaine' : 'ce mois-ci'}`;
   const lignes = visibles.map(a => h`<li data-cle="${a.x.id}" data-sec="${C.projet(a.x.projet)?.section || ''}"><label class="coche"><input type="checkbox" data-hab="${a.x.id}"${a.auj ? Op.brut(' checked') : ''}><span>${a.x.titre}<small class="muet">${compteur(a)}${a.atteint && a.x.frequence !== 'jour' ? ', objectif atteint' : ''}</small>${a.allege ? h`<small class="au-secours">Version de secours${NB}: ${a.x.allege.charAt(0).toLowerCase() + a.x.allege.slice(1)}</small>` : ''}</span></label></li>`);
   const suite = !montrees.length && aVenir.length ? h`<ul class="au-avenir">${aVenir.slice(0, 5).map(x => h`<li><span>${x.titre}</span><span class="muet petit">dès le ${Op.fmt(x.debut || DEBUT, { annee: false })}</span></li>`)}</ul>` : '';
+  const bientot = montrees.length && aVenir.length ? h`<p class="muet petit">Bientôt${NB}: ${aVenir.slice(0, 3).map(x => `${(C.projet(x.projet)?.court || x.titre).toLowerCase()} dès le ${Op.fmt(x.debut || DEBUT, { annee: false })}`).join(' · ')}</p>` : '';
   if (!montrees.length && !suite && !enPause.length) return '';
-  return h`<section class="panneau" data-cle="habitudes"><div class="titre-section"><h2>${montrees.length ? 'Habitudes du jour' : 'Habitudes à venir'}</h2>${montrees.length ? h`<a class="lien" href="#suivi">Voir le suivi</a>` : ''}</div>${lignes.length ? h`<ul class="au-habitudes">${lignes}</ul>` : ''}${bouton}${suite}${enPause.length ? h`<p class="muet petit">En pause, comme prévu${NB}: ${enPause.map(a => a.x.titre.charAt(0).toLowerCase() + a.x.titre.slice(1)).join(', ')}.</p>` : ''}</section>`;
+  return h`<section class="panneau" data-cle="habitudes"><div class="titre-section"><h2>${montrees.length ? 'Habitudes du jour' : 'Habitudes à venir'}</h2>${montrees.length ? h`<a class="lien" href="#suivi">Voir le suivi</a>` : ''}</div>${lignes.length ? h`<ul class="au-habitudes">${lignes}</ul>` : ''}${bouton}${suite}${bientot}${enPause.length ? h`<p class="muet petit">En pause, comme prévu${NB}: ${enPause.map(a => a.x.titre.charAt(0).toLowerCase() + a.x.titre.slice(1)).join(', ')}.</p>` : ''}</section>`;
 }
 
 function blocJalon() {
@@ -4057,19 +4340,19 @@ function calculs(c, r) {
     ${l('Ressources', `${eur(r.epargneAn)} + ${eur(c.pret)} de prêt + ${eur(c.heures)} d’heures = ${eur(r.ressources)}`)}
     ${l('Hypothèse basse', `${eur(r.ressources)} − ${eur(r.totalBas)} = ${signe(r.soldeBas)}`)}
     ${l('Hypothèse haute', `${eur(r.ressources)} − ${eur(r.totalHaut)} = ${signe(r.soldeHaut)}`)}</dl>
-    <p class="petit muet">Le revenu du job est déjà compté dans l’épargne : il n’est pas ajouté deux fois. Ne sont pas comptés : les mensualités du prêt (30 € au maximum), les exonérations de frais de dossier, une éventuelle gratification du stage de M1 (probablement nulle).</p>`;
+    <p class="petit muet">Le revenu du job est déjà compté dans l’épargne : il n’est pas ajouté deux fois. Ne sont pas comptés : les mensualités du prêt (30 € au maximum), les exonérations de frais de dossier${Op.etat.get('reglages', 'dec-stage-gratifie') === 'non' ? ', ni le stage de M1 (confirmé non gratifié : 0 €)' : Op.etat.get('reglages', 'dec-stage-gratifie') === 'oui' ? ', ni la gratification du stage de M1 (confirmée, à ajouter si tu veux l’inclure)' : ', ni une éventuelle gratification du stage de M1 (probablement nulle)'}.</p>`;
 }
 function depenses() {
-  const b = B(), max = Math.max(1, ...b.depenses.map(d => d.haut)), r = Op.calc.budget({});
+  const b = B(), et = Op.etat.tout('budget'), max = Math.max(1, ...b.depenses.map(d => d.haut)), r = Op.calc.budget(et);
   return H`<ul class="liste bu-depenses">${b.depenses.map(d => {
-    const s = Op.calc.projet(d.projet)?.section || '', [, nom, detail] = d.titre.match(/^(.*?)(?:\s\((.*)\))?$/);
-    return H`<li data-sec="${s}"><a class="bu-dep" href="#projet-${d.projet}"><span class="pastille" aria-hidden="true">${d.projet}</span>
-      <span class="nom">${nom}${detail ? H`<small>${maj1(detail)}</small>` : ''}</span>
+    const s = Op.calc.projet(d.projet)?.section || '', [, nom, detail] = d.titre.match(/^(.*?)(?:\s\((.*)\))?$/), ecarte = !!(d.conditionnel && et['sans_' + d.id]);
+    return H`<li data-sec="${s}" class="${ecarte ? 'sans-objet' : ''}"><a class="bu-dep" href="#projet-${d.projet}"><span class="pastille" aria-hidden="true">${d.projet}</span>
+      <span class="nom">${nom}${detail ? H`<small>${maj1(detail)}</small>` : ''}${ecarte ? H` <span class="etiquette">Écarté</span>` : ''}</span>
       <span class="montant chiffres">${d.bas === d.haut ? eur(d.bas) : H`${eur(d.bas).replace(NB + '€', '')} à ${eur(d.haut)}`}</span>
-      <span class="echelle" aria-hidden="true"><i style="left:${d.bas / max * 100}%;width:${(d.haut - d.bas) / max * 100}%"></i></span></a></li>`;
+      <span class="echelle" aria-hidden="true"><i style="left:${d.bas / max * 100}%;width:${(d.haut - d.bas) / max * 100}%"></i></span></a>${d.conditionnel ? H`<button type="button" class="lien petit bu-dep-toggle" data-dep-toggle="${d.id}">${ecarte ? 'Inclure' : 'Écarter'}</button>` : ''}</li>`;
   })}</ul>
-  <p class="bu-total"><span>Total</span><b class="chiffres">${eur(r.totalBas).replace(NB + '€', '')} à ${eur(r.totalHaut)}</b></p>
-  <p class="petit muet">Le coût du permis se précisera avec les trois devis de janvier. Le Duolingo est un montant unique : 70 USD, soit environ 65 €.</p>`;
+  <p class="bu-total"><span>Total retenu</span><b class="chiffres">${eur(r.totalBas).replace(NB + '€', '')} à ${eur(r.totalHaut)}</b></p>
+  <p class="petit muet">Le coût du permis se précisera avec les trois devis de janvier. Le Duolingo est un montant unique : 70 USD, soit environ 65 €. Tu peux écarter une dépense conditionnelle (Lausanne, JOBIM, IELTS) pour recalculer tes soldes.</p>`;
 }
 
 function rendreSimulateur(el) {
@@ -4098,15 +4381,15 @@ function rendreSimulateur(el) {
       </section>
       <div class="pile vaste bu-suite">
         <section aria-labelledby="bu-t-con"><div class="titre-section"><h2 id="bu-t-con">Que faire de ces chiffres</h2></div><div data-z="conseils"></div></section>
-        <section aria-labelledby="bu-t-dep"><div class="titre-section"><h2 id="bu-t-dep">Les sept dépenses prévues</h2></div>${depenses()}</section>
+        <section aria-labelledby="bu-t-dep"><div class="titre-section"><h2 id="bu-t-dep">Les sept dépenses prévues</h2></div><div data-z="depenses"></div></section>
         <section><details class="accordeon"><summary>Voir les calculs</summary><div class="pile" data-z="calculs"></div></details>
           <p class="petit muet bu-note">De simples additions sur tes chiffres et ceux du document, pas un conseil financier.</p></section>
       </div>
     </div>`);
   const z = Object.fromEntries([...el.querySelectorAll('[data-z]')].map(x => [x.dataset.z, x])), curseur = el.querySelector('#bu-curseur');
   const sorties = parler => {
-    const c = champs(), r = Op.calc.budget(c);
-    Op.poser(z.resultat, resultat(c, r)); reposer(z.heures, heures(c, r)); reposer(z.conseils, conseils(c, r)); Op.poser(z.calculs, calculs(c, r));
+    const c = champs(), r = Op.calc.budget({ ...Op.etat.tout('budget'), ...c });
+    Op.poser(z.resultat, resultat(c, r)); reposer(z.heures, heures(c, r)); reposer(z.conseils, conseils(c, r)); Op.poser(z.calculs, calculs(c, r)); Op.poser(z.depenses, depenses());
     Op.poser(z.rappel, H`<span><b>${eur(r.resteAVivre)}</b> par mois</span><span>entre <b>${signe(r.soldeHaut)}</b> et <b>${signe(r.soldeBas)}</b> en fin d’année</span>`);
     clearTimeout(tDire); if (parler) tDire = setTimeout(() => { z.dire.textContent = fr(`Reste à vivre ${eur(r.resteAVivre)} par mois. Épargne ${eur(r.epargneAn)}. Fin d’année : ${signe(r.soldeBas)} en hypothèse basse, ${signe(r.soldeHaut)} en hypothèse haute.`); }, 900);
   };
@@ -4130,6 +4413,11 @@ function rendreSimulateur(el) {
   curseur.addEventListener('input', () => Op.etat.set('budget', 'heures', +curseur.value));
   Op.sur(el, 'change', '[name="bu-pret"]', i => Op.etat.set('budget', 'pret', +i.value));
   Op.sur(el, 'click', '[data-regler]', b => regler(b.dataset.regler, +b.dataset.valeur, b.dataset.regler === 'epargne' ? 'Épargne réglée sur 150 €' : `Heures d’été réglées sur ${eur(+b.dataset.valeur)}`));
+  Op.sur(el, 'click', '[data-dep-toggle]', btn => {
+    const id = btn.dataset.depToggle, k = 'sans_' + id, av = Op.etat.get('budget', k), nv = av ? null : true;
+    if (nv) Op.etat.set('budget', k, true); else Op.etat.suppr('budget', k);
+    Op.annonce(nv ? 'Dépense écartée du budget' : 'Dépense réincluse dans le budget', { annuler: () => av ? Op.etat.set('budget', k, av) : Op.etat.suppr('budget', k) });
+  });
   Op.sur(el, 'click', '[data-retour]', () => {
     const cles = Object.keys(B().defauts), avant = Object.fromEntries(cles.map(k => [k, Op.etat.get('budget', k)]));
     const change = cles.some(k => avant[k] !== undefined && avant[k] !== B().defauts[k]);
@@ -4291,42 +4579,56 @@ const surDepart = () => { if (document.visibilityState === 'hidden') enregistrer
 
 /* ---------- Blocs ---------- */
 const section = (cle, titre, corps, extra = '') => h`<section data-cle="${cle}"><div class="titre-section"><h2>${titre}</h2>${extra}</div>${corps}</section>`;
+function decisions(p) {
+  const l = (Op.donnees.decisions || []).filter(d => d.projet === p.n);
+  if (!l.length) return '';
+  return section('dec', 'Décisions & vérifications', h`<ul class="liste pf-decisions">${l.map(d => {
+    const v = Op.etat.get('reglages', d.id);
+    return h`<li data-cle="${d.id}" class="pf-dec-item"><div><strong>${d.titre}</strong>${v ? h` <span class="etiquette ${v === 'oui' ? 'succes' : 'neutre'}">${d.choix[v]}</span>` : ''}${d.aide ? h`<p class="petit muet">${d.aide}</p>` : ''}</div><div class="segments petit" role="group" aria-label="${d.titre}"><button type="button" data-dec-reg="${d.id}" data-val="oui" aria-pressed="${v === 'oui'}">${d.choix.oui}</button><button type="button" data-dec-reg="${d.id}" data-val="non" aria-pressed="${v === 'non'}">${d.choix.non}</button></div></li>`;
+  })}</ul>`);
+}
 function echeances(p) {
   const l = C.echeancesDe(p.n); if (!l.length) return p.echeancesTexte ? section('ech', 'Échéances', h`<p>${p.echeancesTexte}</p>`) : '';
-  const o = { projet: false, detail: true, google: true }, vues = new Set(), blocs = [];
+  const fini = C.projetFait(p.n), o = { projet: false, detail: true, google: true, projFini: fini }, vues = new Set(), blocs = [];
   for (const e of [...l].sort(U().parDate)) {
     if (!e.serie || l.filter(x => x.serie === e.serie).length < 3) { blocs.push([e, U().ligne(e, o)]); continue; }
     if (vues.has(e.serie)) continue; vues.add(e.serie);
-    const s = l.filter(x => x.serie === e.serie).sort(U().parDate), j = Op.aujourdhui(), faites = s.filter(C.fait).length;
-    const suite = s.find(C.enRetard) || s.find(x => !C.fait(x) && (U().fin(x) || x.mois + '-99') >= j), q = suite && U().quand(suite);
+    const s = l.filter(x => x.serie === e.serie).sort(U().parDate), j = Op.aujourdhui(), faites = fini ? s.length : s.filter(C.fait).length;
+    const suite = fini ? null : s.find(C.enRetard) || s.find(x => !C.resolu(x) && (U().fin(x) || x.mois + '-99') >= j), q = suite && U().quand(suite);
     const nom = SERIES[e.serie] || e.titre;
     blocs.push([suite || s.at(-1), h`<li class="pf-serie" data-cle="s-${e.serie}"><details class="accordeon"><summary><span><span class="pf-serie-nom">${nom}${NB}: ${faites} sur ${s.length}</span>${q ? h`<small class="muet${C.enRetard(suite) ? ' retard' : ''}">${C.enRetard(suite) ? 'En retard' : 'Prochaine'}${NB}: ${String(q.date).toLowerCase()}</small>` : ''}</span></summary><ul class="echeances">${s.map(x => U().ligne(x, { ...o, detail: false }))}</ul></details></li>`]);
   }
   blocs.sort((a, b) => U().parDate(a[0], b[0]));
-  const c = U().comptables(p.n), f = c.filter(C.fait).length;
-  return section('ech', 'Échéances', h`${U().barre(c.length ? f / c.length : 0, 'Échéances cochées', f, c.length)}<ul class="echeances pf-ech">${blocs.map(b => b[1])}</ul>${p.echeancesTexte ? h`<details class="accordeon pf-origine"><summary>Le texte du document</summary><p>${p.echeancesTexte}</p></details>` : ''}`, h`<span class="muet petit chiffres">${f} sur ${c.length}</span>`);
+  const c = U().comptables(p.n), f = fini ? c.length : c.filter(C.fait).length;
+  const nudge = !fini && c.length > 0 && f === c.length ? h`<div class="avis succes" style="margin-top:var(--e3)">${U().icone('coche')}<div><strong>Toutes les échéances sont réglées</strong><p>Tu peux clore ce projet quand tu es prêt.</p><button type="button" class="lien" data-terminer>Marquer comme terminé</button></div></div>` : '';
+  return section('ech', 'Échéances', h`${U().barre(c.length ? f / c.length : 0, 'Échéances cochées', f, c.length)}<ul class="echeances pf-ech">${blocs.map(b => b[1])}</ul>${nudge}${p.echeancesTexte ? h`<details class="accordeon pf-origine"><summary>Le texte du document</summary><p>${p.echeancesTexte}</p></details>` : ''}`, h`<span class="muet petit chiffres">${f} sur ${c.length}</span>`);
 }
 function dispositions(p) {
-  const l = p.dispositions || []; if (!l.length) return ''; const f = l.filter(d => Op.etat.get('dispositions', d.id)).length;
-  return section('disp', 'Dispositions à prendre', h`<ol class="pf-disp">${l.map(d => { const oui = !!Op.etat.get('dispositions', d.id); return h`<li data-cle="${d.id}"><label class="coche"><input type="checkbox" data-disp="${d.id}"${oui ? Op.brut(' checked') : ''}><span>${d.texte}</span></label></li>`; })}</ol>`, h`<span class="muet petit chiffres">${f} sur ${l.length}</span>`);
+  const l = p.dispositions || []; if (!l.length) return '';
+  const conds = Op.donnees.dispositionsConditionnelles || [];
+  const actives = l.filter(d => !C.estNA('dispositions', d.id)), f = actives.filter(d => C.etatItem('dispositions', d.id) === 'fait').length;
+  return section('disp', 'Dispositions à prendre', h`<ol class="pf-disp">${l.map(d => {
+    const st = C.etatItem('dispositions', d.id), na = st === 'na', oui = st === 'fait', cond = conds.includes(d.id) || na;
+    return h`<li data-cle="${d.id}" class="${na ? 'sans-objet' : ''}"><label class="coche"><input type="checkbox" data-disp="${d.id}"${oui ? Op.brut(' checked') : ''}${na ? Op.brut(' disabled') : ''}><span>${d.texte}${na ? h` <span class="etiquette">Sans objet</span>` : ''}</span></label>${cond ? h`<button type="button" class="lien petit" data-na-disp="${d.id}">${na ? 'Rétablir' : 'Sans objet'}</button>` : ''}</li>`;
+  })}</ol>`, h`<span class="muet petit chiffres">${f} sur ${actives.length}</span>`);
 }
 function aTrancher(p) {
   return (Op.donnees.aTrancher || []).filter(t => t.projets?.includes(p.n) && !Op.etat.get('reglages', 'tranche_' + t.id)).map(t => h`<section class="avis pf-trancher" data-cle="t-${t.id}">${U().icone('aide')}<div><h2>À trancher</h2><p><strong>${t.titre}</strong></p><p>${t.texte}</p>${t.piste ? h`<p><strong>Piste${NB}:</strong> ${t.piste}</p>` : ''}<button type="button" class="lien" data-tranche="${t.id}">C'est tranché</button></div></section>`);
 }
 const nombreLu = v => Op.calc.montant(v).v ?? null;
 const fmtN = x => new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 }).format(x);
-const SOURCES = { habitude: 'compté depuis tes habitudes', debit: 'calculé depuis tes mesures de débit', budget: 'compté depuis tes versements' };
+const SOURCES = { habitude: ['compté depuis tes habitudes', '#suivi'], debit: ['calculé depuis tes mesures de débit', '#suivi-debit'], budget: ['compté depuis tes versements', '#budget-suivi'] };
 function indicateurs(p) {
   const l = (Op.donnees.indicateurs || []).filter(i => i.projet === p.n); if (!l.length) return '';
+  const conds = Op.donnees.indicateursConditionnels || [];
   const seances = id => Object.entries(Op.etat.tout('habitudes')).reduce((t, [k, v]) => t + (k.startsWith(id + '_') ? Number(v) || 0 : 0), 0);
   return section('ind', 'Au 31 décembre', h`<ul class="pf-ind">${l.map(i => {
-    const limite = i.limite && i.limite !== '2027-12-31' ? h`<small class="muet">avant le ${Op.fmt(i.limite)}</small>` : '', v = Op.etat.get('indicateurs', i.id);
-    if (i.sens === 'oui') return h`<li data-cle="${i.id}"><label class="coche"><input type="checkbox" data-ind="${i.id}"${v ? Op.brut(' checked') : ''}><span>${i.titre}${limite}</span></label></li>`;
+    const limite = i.limite && i.limite !== '2027-12-31' ? h`<small class="muet">avant le ${Op.fmt(i.limite)}</small>` : '', v = Op.etat.get('indicateurs', i.id), na = v === 'na', cond = conds.includes(i.id) || na;
+    if (i.sens === 'oui') return h`<li data-cle="${i.id}" class="${na ? 'sans-objet' : ''}"><label class="coche"><input type="checkbox" data-ind="${i.id}"${v === true || +v >= 1 ? Op.brut(' checked') : ''}${na ? Op.brut(' disabled') : ''}><span>${i.titre}${limite}${na ? h` <span class="etiquette">Sans objet</span>` : ''}</span></label>${cond ? h`<button type="button" class="lien petit" data-na-ind="${i.id}">${na ? 'Rétablir' : 'Sans objet'}</button>` : ''}</li>`;
     const c = new Intl.NumberFormat('fr-FR').format(i.cible), cible = i.sens === 'max' ? `au plus ${c}` : `sur ${c}`, unite = i.unite === '%' || i.unite === '€' ? NB + i.unite : '';
-    // Certains totaux viennent d'un autre écran : ils se lisent ici, ils ne se saisissent pas.
     const lu = C.indicateur?.(i), source = lu ? lu.source : i.habitude ? 'habitude' : 'manuel';
-    if (source !== 'manuel') { const x = lu ? lu.v : seances(i.habitude); return h`<li data-cle="${i.id}" class="pf-nombre"><span>${i.titre}${limite}<small class="muet">${SOURCES[source] || 'compté dans le suivi'}</small></span><span class="chiffres"><strong>${x === undefined ? '–' : fmtN(x)}</strong> ${cible}${unite}</span></li>`; }
-    return h`<li data-cle="${i.id}" class="pf-nombre"><label for="pf-${i.id}">${i.titre}${limite}</label><span class="pf-saisie"><input class="saisie" id="pf-${i.id}" inputmode="decimal" data-nombre="${i.id}" value="${v === undefined ? '' : fmtN(v)}" placeholder="0" autocomplete="off"><span class="chiffres">${cible}${unite}</span></span></li>`;
+    if (source !== 'manuel') { const x = lu ? lu.v : seances(i.habitude), [lib, href] = SOURCES[source] || ['compté dans le suivi', '#suivi']; return h`<li data-cle="${i.id}" class="pf-nombre"><span>${i.titre}${limite}<small><a class="lien" href="${href}">${lib}</a></small></span><span class="chiffres"><strong>${x === undefined ? '–' : fmtN(x)}</strong> ${cible}${unite}</span></li>`; }
+    return h`<li data-cle="${i.id}" class="pf-nombre"><label for="pf-${i.id}">${i.titre}${limite}</label><span class="pf-saisie"><input class="saisie" id="pf-${i.id}" inputmode="decimal" data-nombre="${i.id}" value="${v === undefined || na ? '' : fmtN(v)}" placeholder="0" autocomplete="off"><span class="chiffres">${cible}${unite}</span></span></li>`;
   })}</ul>`, h`<a class="lien" href="#suivi-bilan">Tableau de bord</a>`);
 }
 const misesAJour = p => { const l = (Op.donnees.misesAJour || []).filter(m => m.projet === p.n); return l.length ? section('maj', 'Vérifié sur le web', h`<ul class="pj-majs">${l.map(m => U().miseAJour(m))}</ul>`) : ''; };
@@ -4342,7 +4644,7 @@ function gabarit() {
   const p = C.projet(n), s = C.section(p.section), fini = C.projetFait(n), ret = C.echeancesDe(n).filter(C.enRetard).length, N = (Op.donnees.projets || []).length;
   const lies = (p.lies || p['liés'] || []).map(C.projet).filter(Boolean), liens = (p.liens || []).map(l => U().lien(l.url, l.titre)).filter(Boolean);
   const voisin = (k, sens) => { const x = C.projet(k); return x ? h`<a class="pf-voisin ${sens}" href="#projet-${k}" data-sec="${x.section}">${sens === 'avant' ? U().icone('fleche-gauche') : ''}<span><small class="muet">${sens === 'avant' ? 'Précédent' : 'Suivant'}</small><strong>${x.court}</strong></span>${sens === 'apres' ? U().icone('fleche-droite') : ''}</a>` : h`<span></span>`; };
-  return h`<article data-sec="${p.section}"><a class="lien pf-retour" href="#projets">${U().icone('fleche-gauche')}Tous les projets</a><header class="pf-tete"><span class="section-nom"><span class="pastille">${p.section}</span> ${s?.titre || ''}</span><h1><span class="pf-num">${p.n}.</span> ${p.titre}</h1><div class="rangee"><span class="rang rang-${p.rang.toLowerCase()}">Rang ${p.rang}</span>${fini ? h`<span class="etiquette succes">Terminé</span>` : ''}${ret ? h`<span class="badge-retard">${U().nombre(ret, 'échéance', 'échéances')} en retard</span>` : ''}</div>${p.nuance ? h`<p class="muet petit">${p.nuance}</p>` : ''}<button type="button" class="btn ${fini ? 'discret' : 'plein'}" data-terminer>${fini ? 'Rouvrir le projet' : 'Marquer comme terminé'}</button></header><div class="deux-colonnes"><div class="pile vaste" data-cle="g"><section class="panneau teinte pf-but" data-cle="but"><div><h2>Objectif</h2><p>${p.objectif}</p></div><div><h2>Critère de réussite</h2><p>${p.critere}</p></div></section>${echeances(p)}${dispositions(p)}${p.vigilance ? h`<section class="avis alerte pf-vigilance" data-cle="vig">${U().icone('alerte')}<div><h2>Point de vigilance</h2><p>${p.vigilance}</p></div></section>` : ''}${aTrancher(p)}</div><div class="pile vaste" data-cle="d">${p.ressources ? section('res', 'Ressources et coûts', h`<p>${p.ressources}</p>`) : ''}${liens.length ? section('liens', 'Liens', h`<ul>${liens.map(l => h`<li>${l}</li>`)}</ul>`) : ''}${lies.length ? section('lies', 'Projets liés', h`<ul class="pf-lies">${lies.map(x => h`<li><a class="section-nom" data-sec="${x.section}" href="#projet-${x.n}"><span class="pastille">${x.n}</span> ${x.court}</a></li>`)}</ul>`) : ''}${misesAJour(p)}${indicateurs(p)}${reperages(p)}<section class="champ pf-note" data-cle="note"><h2><label for="pf-note">Notes</label></h2><textarea id="pf-note" aria-describedby="pf-note-etat" placeholder="Une idée, un contact, une décision…"></textarea><p class="aide" id="pf-note-etat" data-fixe role="status"></p></section></div></div><nav class="pf-voisins" aria-label="Autres projets">${voisin(n > 1 ? n - 1 : 0, 'avant')}${voisin(n < N ? n + 1 : 0, 'apres')}</nav></article>`;
+  return h`<article data-sec="${p.section}"><a class="lien pf-retour" href="#projets">${U().icone('fleche-gauche')}Tous les projets</a><header class="pf-tete"><span class="section-nom"><span class="pastille">${p.section}</span> ${s?.titre || ''}</span><h1><span class="pf-num">${p.n}.</span> ${p.titre}</h1><div class="rangee"><span class="rang rang-${p.rang.toLowerCase()}">Rang ${p.rang}</span>${fini ? h`<span class="etiquette succes">Terminé</span>` : ''}${ret ? h`<span class="badge-retard">${U().nombre(ret, 'échéance', 'échéances')} en retard</span>` : ''}</div>${p.nuance ? h`<p class="muet petit">${p.nuance}</p>` : ''}<button type="button" class="btn ${fini ? 'discret' : 'plein'}" data-terminer>${fini ? 'Rouvrir le projet' : 'Marquer comme terminé'}</button></header><div class="deux-colonnes"><div class="pile vaste" data-cle="g"><section class="panneau teinte pf-but" data-cle="but"><div><h2>Objectif</h2><p>${p.objectif}</p></div><div><h2>Critère de réussite</h2><p>${p.critere}</p></div></section>${decisions(p)}${echeances(p)}${dispositions(p)}${p.vigilance ? h`<section class="avis alerte pf-vigilance" data-cle="vig">${U().icone('alerte')}<div><h2>Point de vigilance</h2><p>${p.vigilance}</p></div></section>` : ''}${aTrancher(p)}</div><div class="pile vaste" data-cle="d">${p.ressources ? section('res', 'Ressources et coûts', h`<p>${p.ressources}</p>`) : ''}${liens.length ? section('liens', 'Liens', h`<ul>${liens.map(l => h`<li>${l}</li>`)}</ul>`) : ''}${lies.length ? section('lies', 'Projets liés', h`<ul class="pf-lies">${lies.map(x => h`<li><a class="section-nom" data-sec="${x.section}" href="#projet-${x.n}"><span class="pastille">${x.n}</span> ${x.court}</a></li>`)}</ul>`) : ''}${misesAJour(p)}${indicateurs(p)}${reperages(p)}<section class="champ pf-note" data-cle="note"><h2><label for="pf-note">Notes</label></h2><textarea id="pf-note" aria-describedby="pf-note-etat" placeholder="Une idée, un contact, une décision…"></textarea><p class="aide" id="pf-note-etat" data-fixe role="status"></p></section></div></div><nav class="pf-voisins" aria-label="Autres projets">${voisin(n > 1 ? n - 1 : 0, 'avant')}${voisin(n < N ? n + 1 : 0, 'apres')}</nav></article>`;
 }
 Op.vue({
   id: 'projet', titre: m => C.projet(m[1])?.court || 'Projet', icone: 'projets', motif: /^projet-(\d+)$/,
@@ -4367,7 +4669,10 @@ Op.vue({
       c.removeAttribute('aria-invalid'); const avant = Op.etat.get('indicateurs', k); if (x === null) Op.etat.suppr('indicateurs', k); else Op.etat.set('indicateurs', k, x);
       Op.annonce('Indicateur enregistré', { annuler: () => { if (avant === undefined) Op.etat.suppr('indicateurs', k); else Op.etat.set('indicateurs', k, avant); c.value = avant === undefined ? '' : fmtN(avant); } });
     });
-    Op.sur(racine, 'click', '[data-tranche]', b => U().basculer('reglages', 'tranche_' + b.dataset.tranche, 'oui', 'Point tranché'));
+    Op.sur(racine, 'click', '[data-dec-reg]', b => Op.services.coherence?.appliquerDecision('reglages', b.dataset.decReg, b.dataset.val));
+    Op.sur(racine, 'click', '[data-na-disp]', b => { const id = b.dataset.naDisp, av = Op.etat.get('dispositions', id); U().basculer('dispositions', id, av === 'na' ? null : 'na', av === 'na' ? 'Disposition rétablie' : 'Disposition passée en Sans objet'); });
+    Op.sur(racine, 'click', '[data-na-ind]', b => { const id = b.dataset.naInd, av = Op.etat.get('indicateurs', id); U().basculer('indicateurs', id, av === 'na' ? null : 'na', av === 'na' ? 'Indicateur rétabli' : 'Indicateur passé en Sans objet'); });
+    Op.sur(racine, 'click', '[data-tranche]', b => U().basculer('reglages', 'tranche_' + b.dataset.tranche, true, 'Point tranché'));
     Op.sur(racine, 'click', '[data-reperages]', () => { tousReperages = !tousReperages; vue.maj(); });
     finAgenda = Op.services.agenda?.sur?.(vue.demander);
   },
@@ -4505,7 +4810,7 @@ let arreter = null;
 Op.vue({
   id: 'reglages', titre: 'Réglages', icone: 'reglages',
   rendre(el) {
-    const S = Op.services.agenda, theme = { light: 'clair', dark: 'sombre' }[force()] || '', dates = (Op.donnees.echeances || []).filter(e => e.debut || e.fin), fermes = dates.filter(e => e.ferme), vagues = (Op.donnees.echeances || []).length - dates.length;
+    const S = Op.services.agenda, theme = { light: 'clair', dark: 'sombre' }[force()] || '', dates = (Op.donnees.echeances || []).filter(e => (e.debut || e.fin) && !Op.calc.resolu(e) && !Op.calc.projetFait(e.projet)), fermes = dates.filter(e => e.ferme), vagues = (Op.donnees.echeances || []).length - dates.length;
     Op.poser(el, Op.h`<div class="vue-reglages"><header class="titre-page"><h1>Réglages</h1></header><div class="pile vaste">
       <section aria-labelledby="re-pwa"><h2 id="re-pwa">Application mobile (PWA)</h2><div data-pwa></div></section>
       <section aria-labelledby="re-sync"><h2 id="re-sync">Stockage et synchronisation</h2><div data-sync role="status"></div></section>
@@ -4891,12 +5196,13 @@ Op.calc.indicateur = i => {
   } else if (i.habitude && habitudes().some(h => h.id === i.habitude)) { source = 'habitude'; v = Op.calc.habitude(i.habitude).total; }
   else if (i.id === 'i-3-2') { source = 'debit'; v = Op.calc.debit().baisse; if (v !== undefined) v = Math.round(v * 10) / 10; }
   else if (i.id === 'i-22-1' && Op.calc.epargneReelle) { source = 'budget'; v = Op.calc.epargneReelle().total; }
+  if (v === 'na') return { v: 'na', source, atteint: false, na: true, statut: 'Sans objet', passe: false, part: 0 };
   const passe = !!i.limite && i.limite < Op.aujourdhui(), n = v === undefined ? undefined : +v;
   let atteint, statut;
   if (i.sens === 'oui') { atteint = v === true || n >= 1; statut = atteint ? 'Atteint' : passe ? 'Date passée' : 'À faire'; }
   else if (i.sens === 'max') { const ok = n !== undefined && n <= i.cible; atteint = ok && Op.aujourdhui() >= (i.limite || FIN); statut = n === undefined ? 'À renseigner' : !ok ? 'Au-dessus' : atteint ? 'Atteint' : 'Respecté à ce jour'; }
-  else { atteint = n !== undefined && n >= i.cible; statut = atteint ? 'Atteint' : passe ? 'Date passée' : n > 0 ? 'En cours' : 'À faire'; }
-  return { v, source, atteint, statut, passe: passe && !atteint, part: i.sens === 'oui' ? +atteint : Math.max(0, Math.min(1, (n || 0) / i.cible)) };
+  else { atteint = n !== undefined && n >= i.cible; statut = atteint ? 'Atteint' : passe ? 'Date passée' : n < 0 ? 'En hausse' : n > 0 ? 'En cours' : 'À faire'; }
+  return { v, source, atteint, na: false, statut, passe: passe && !atteint, part: i.sens === 'oui' ? +atteint : Math.max(0, Math.min(1, (n || 0) / i.cible)) };
 };
 
 /* ---------- Habitudes ---------- */
@@ -4929,7 +5235,7 @@ const cases = (h, lun) => { const auj = Op.aujourdhui(), c = comptes(h.id); retu
 function rendreHabitudes(el) {
   const auj = Op.aujourdhui(), derniere = lundi(borner(auj, DEBUT, FIN)), L = habitudes();
   if (!L.length) { Op.poser(el, H`<section class="vide"><h2>Pas encore d’habitude</h2><p>La liste des habitudes n’a pas pu être lue. Tes notes restent enregistrées.</p></section>`); return; }
-  semaine = borner(semaine || derniere, LUNDI1, derniere); choisie = L.some(h => h.id === choisie) ? choisie : L[0].id; jourVu = borner(jourVu || auj, DEBUT, borner(auj, DEBUT, FIN));
+  semaine = borner(semaine || derniere, LUNDI1, derniere); choisie = L.some(h => h.id === choisie) ? choisie : (L.find(h => dansPeriode(h, auj) && !Op.calc.projetFait(h.projet)) || L[0]).id; jourVu = borner(jourVu || auj, DEBUT, borner(auj, DEBUT, FIN));
   Op.poser(el, H`<div class="pile vaste">
     <section aria-labelledby="su-t-sem"><div class="su-sem-tete"><h2 id="su-t-sem" aria-live="polite"></h2>
       <div class="rangee"><button type="button" class="lien" data-cette>Cette semaine</button><button type="button" class="btn icone-seule" data-pas="-7" aria-label="Semaine précédente">${Op.icone('chevron-gauche')}</button><button type="button" class="btn icone-seule" data-pas="7" aria-label="Semaine suivante">${Op.icone('chevron')}</button></div></div>
@@ -5090,9 +5396,11 @@ function rendreBilan(el) {
     <div class="vide" data-z="rien" hidden><p></p></div></section>`);
   const z = Object.fromEntries([...el.querySelectorAll('[data-z]')].map(x => [x.dataset.z, x])), D = [...el.querySelectorAll('[data-s-id]')], tout = el.querySelector('[data-tout]');
   const maj = () => {
-    let ok = 0, vus = 0; const bilan = {};
+    let ok = 0, total = 0, vus = 0; const bilan = {};
     for (const i of I) {
-      const li = el.querySelector(`[data-i="${i.id}"]`); if (!li) continue; const e = Op.calc.indicateur(i), s = secDe(i.projet), b = bilan[s] ||= [0, 0]; b[1]++; if (e.atteint) { ok++; b[0]++; }
+      const li = el.querySelector(`[data-i="${i.id}"]`); if (!li) continue; const e = Op.calc.indicateur(i), s = secDe(i.projet), b = bilan[s] ||= [0, 0];
+      if (!e.na) { total++; b[1]++; if (e.atteint) { ok++; b[0]++; } }
+      li.classList.toggle('sans-objet', !!e.na);
       const rythme = i.habitude && !e.atteint && Op.calc.habitude(i.habitude), st = rythme && !['avant', 'fini'].includes(rythme.statut) ? NOM[rythme.statut] : e.statut;
       Op.poser(li.querySelector('[data-s]'), Op.h`<span class="etiquette ${e.atteint ? 'succes' : e.statut === 'Au-dessus' ? 'badge-retard' : ''}">${e.atteint ? Op.icone('coche') : ''}${st}</span>`);
       const c = li.querySelector('[data-oui]'), n = li.querySelector('[data-num]'), a = li.querySelector('[data-auto]'), barre = li.querySelector('.barre > i');
@@ -5106,7 +5414,7 @@ function rendreBilan(el) {
     for (const p of el.querySelectorAll('.su-projet')) p.hidden = !p.querySelector('.su-ind:not([hidden])');
     for (const d of D) d.hidden = !d.querySelector('.su-projet:not([hidden])');
     z.rien.hidden = vus > 0; z.rien.querySelector('p').textContent = filtre === 'atteints' ? 'Aucun indicateur atteint pour l’instant. Ils apparaîtront ici au fil de l’année.' : 'Tout est atteint.';
-    Op.poser(z.tete, H`<div class="mesure su-tete"><div><span><b class="su-gros">${ok}</b> indicateur${ok > 1 ? 's' : ''} atteint${ok > 1 ? 's' : ''} sur ${I.length}</span><span class="muet">${auj > FIN ? 'année terminée' : auj >= '2027-12-01' ? 'c’est le mois du bilan' : `bilan ${Op.relatif(FIN)}`}</span></div><div class="barre" role="progressbar" aria-label="Indicateurs atteints" aria-valuemin="0" aria-valuemax="${I.length}" aria-valuenow="${ok}"><i style="--part:${ok / I.length}"></i></div></div>`);
+    Op.poser(z.tete, H`<div class="mesure su-tete"><div><span><b class="su-gros">${ok}</b> indicateur${ok > 1 ? 's' : ''} atteint${ok > 1 ? 's' : ''} sur ${total}</span><span class="muet">${auj > FIN ? 'année terminée' : auj >= '2027-12-01' ? 'c’est le mois du bilan' : `bilan ${Op.relatif(FIN)}`}</span></div><div class="barre" role="progressbar" aria-label="Indicateurs atteints" aria-valuemin="0" aria-valuemax="${total || 1}" aria-valuenow="${ok}"><i style="--part:${total ? ok / total : 0}"></i></div></div>`);
     tout.textContent = D.every(d => d.open || d.hidden) ? 'Tout replier' : 'Tout déplier'; tout.hidden = !vus;
   };
   maj();
@@ -5119,7 +5427,7 @@ function rendreBilan(el) {
   Op.sur(el, 'click', '[data-filtre]', b => { filtre = b.dataset.filtre; for (const x of el.querySelectorAll('[data-filtre]')) x.setAttribute('aria-pressed', String(x === b)); if (filtre !== 'tous') for (const d of D) d.open = true; maj(); });
   tout.onclick = () => { const o = !D.every(d => d.open || d.hidden); for (const d of D) d.open = o; };
   for (const d of D) d.addEventListener('toggle', () => { ouvertes[d.open ? 'add' : 'delete'](d.dataset.sId); tout.textContent = D.every(x => x.open || x.hidden) ? 'Tout replier' : 'Tout déplier'; });
-  for (const ns of ['indicateurs', 'habitudes', 'budget']) desabos.push(Op.etat.sur(ns, maj));
+  for (const ns of ['indicateurs', 'habitudes', 'budget', 'echeances']) desabos.push(Op.etat.sur(ns, maj));
 }
 
 const PAGES = [['', 'Habitudes', rendreHabitudes, 'Ce qui se répète, sans pression : on note, on regarde, on reprend.'], ['debit', 'Débit', rendreDebit, 'Une mesure par mois suffit pour entendre la différence.'], ['bilan', 'Bilan', rendreBilan, 'Quelques chiffres par projet, pour savoir ce qui a tenu.']];
